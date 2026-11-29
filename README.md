@@ -1,7 +1,7 @@
 # Stelloc Backend
 
 Application API and event indexer for Stelloc, a purpose-bound treasury system
-on Stellar. The backend is deliberately *not* an authority over fund balances
+on Stellar. The backend is deliberately _not_ an authority over fund balances
 or payment restrictions: those are enforced by `Stelloc-Contracts` on Soroban.
 
 ## Responsibilities
@@ -26,7 +26,39 @@ The first supported contract actions are:
 See [Stelloc Contracts](https://github.com/Stellocation/Stelloc-Contracts) for
 the canonical rules and data structures.
 
+## Local development
+
+Requires Node.js 22 or newer. The current development environment uses Node 24.
+
+```sh
+copy .env.example .env
+npm install
+npm run dev
+```
+
+On PowerShell installations where `npm.ps1` is blocked by execution policy,
+run the same commands as `npm.cmd install` and `npm.cmd run dev`.
+
+The server validates `.env` at startup. `STELLAR_RPC_URL` and
+`STELLAR_NETWORK_PASSPHRASE` are required; startup fails with a structured
+error if they are missing or invalid. Visit `http://127.0.0.1:3000/health` to
+confirm it is running.
+
+## Quality commands
+
+```sh
+npm run format:check
+npm run typecheck
+npm test
+npm run build
+npm run check
+```
+
+GitHub Actions runs the combined checks and build for pull requests and pushes
+to `main`.
+
 ## Planned stack
 
-TypeScript, Node.js, PostgreSQL, and Stellar RPC. This repository will add the
-runtime once the contract interface has passed its initial testnet test suite.
+TypeScript, Node.js, PostgreSQL, and Stellar RPC. The API foundation is in
+place; later issues add organization data, wallet-signed transaction
+preparation, and event indexing.
