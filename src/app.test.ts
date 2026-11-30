@@ -33,6 +33,22 @@ test("reports service health", async (t) => {
   });
 });
 
+test("reports readiness and fails closed when its dependency is unavailable", async (t) => {
+  const ready = buildApp(config, { readiness: async () => undefined });
+  const unavailable = buildApp(config, {
+    readiness: async () => Promise.reject(new Error("database unavailable")),
+  });
+  t.after(() => Promise.all([ready.close(), unavailable.close()]));
+  assert.equal(
+    (await ready.inject({ method: "GET", url: "/ready" })).statusCode,
+    200,
+  );
+  assert.equal(
+    (await unavailable.inject({ method: "GET", url: "/ready" })).statusCode,
+    503,
+  );
+});
+
 test("returns a structured error for an unknown route", async (t) => {
   const app = buildApp(config);
   t.after(() => app.close());
