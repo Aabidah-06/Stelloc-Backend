@@ -1,0 +1,8 @@
+# Development-only examples and unit-test fixtures contain deliberately fake
+# connection strings and tokens. Keep this list path-scoped so production code,
+# documentation and deployment configuration remain fully scanned.
+[allowlist]
+paths = [
+  '''^\.env\.example$''',
+  '''^src/config\.test\.ts$''',
+]
