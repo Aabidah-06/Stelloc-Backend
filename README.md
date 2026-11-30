@@ -58,6 +58,8 @@ has a wallet signature, relays it to the configured RPC, and returns its hash
 with a `pending`, `success`, or `failed` confirmation state. Apply
 [`db/migrations/003_wallet_transaction_submissions.sql`](db/migrations/003_wallet_transaction_submissions.sql)
 in production so retries are durable.
+Use `GET /v1/vault/transactions/:transactionHash/status` to refresh a stored
+submission from Testnet RPC; it accepts a transaction hash only.
 
 ## Vault audit index
 

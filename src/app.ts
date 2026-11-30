@@ -32,6 +32,7 @@ const signedTransactionSchema = z
   .object({ signedTransactionXdr: z.string().min(1).max(100_000) })
   .strict();
 const idempotencyKeySchema = z.string().uuid();
+const transactionHashSchema = z.string().regex(/^[a-f0-9]{64}$/i);
 const vaultTransactionSchema = z.discriminatedUnion("action", [
   z
     .object({
@@ -220,6 +221,49 @@ export function buildApp(
       throw error;
     }
   });
+
+  app.get(
+    "/v1/vault/transactions/:transactionHash/status",
+    async (request, reply) => {
+      const parsed = z
+        .object({ transactionHash: transactionHashSchema })
+        .safeParse(request.params);
+      if (!parsed.success) {
+        return reply.status(400).send({
+          error: {
+            code: "INVALID_REQUEST",
+            message: "transactionHash must be a 64-character hash",
+            requestId: request.id,
+          },
+        });
+      }
+      if (!dependencies.walletTransactionSubmission) {
+        return reply.status(503).send({
+          error: {
+            code: "TRANSACTION_SUBMISSION_UNAVAILABLE",
+            message: "Wallet transaction submission is not configured",
+            requestId: request.id,
+          },
+        });
+      }
+      try {
+        return await dependencies.walletTransactionSubmission.status(
+          parsed.data.transactionHash,
+        );
+      } catch (error) {
+        if (error instanceof WalletTransactionSubmissionError) {
+          return reply.status(error.statusCode).send({
+            error: {
+              code: error.code,
+              message: error.message,
+              requestId: request.id,
+            },
+          });
+        }
+        throw error;
+      }
+    },
+  );
 
   app.post("/v1/audit/index", async (request, reply) => {
     if (!dependencies.vaultAuditIndexer) {

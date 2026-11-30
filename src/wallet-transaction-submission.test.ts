@@ -108,3 +108,20 @@ test("rejects an unsigned envelope before RPC submission", async () => {
     },
   );
 });
+
+test("refreshes a stored transaction to confirmed when RPC reports success", async () => {
+  const store = new InMemoryWalletTransactionSubmissionStore();
+  await store.save({
+    idempotencyKey: "85ccd8c5-4d50-413f-9e6b-c768ee58fdf1",
+    transactionHash: "b".repeat(64),
+    submissionStatus: "PENDING",
+    confirmationState: "pending",
+  });
+  const service = new WalletTransactionSubmissionService(config, store, {
+    getTransaction: async () => ({ status: "SUCCESS" }),
+  } as never);
+
+  const result = await service.status("b".repeat(64));
+
+  assert.equal(result.confirmationState, "success");
+});

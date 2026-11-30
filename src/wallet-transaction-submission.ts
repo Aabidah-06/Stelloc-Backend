@@ -14,7 +14,14 @@ export interface SubmittedWalletTransaction {
 
 export interface WalletTransactionSubmissionStore {
   get(idempotencyKey: string): Promise<SubmittedWalletTransaction | undefined>;
+  getByHash(
+    transactionHash: string,
+  ): Promise<SubmittedWalletTransaction | undefined>;
   save(record: SubmittedWalletTransaction): Promise<void>;
+  updateConfirmation(
+    transactionHash: string,
+    confirmationState: ConfirmationState,
+  ): Promise<void>;
 }
 
 export class InMemoryWalletTransactionSubmissionStore implements WalletTransactionSubmissionStore {
@@ -24,8 +31,22 @@ export class InMemoryWalletTransactionSubmissionStore implements WalletTransacti
     return this.records.get(idempotencyKey);
   }
 
+  public async getByHash(transactionHash: string) {
+    return [...this.records.values()].find(
+      (record) => record.transactionHash === transactionHash,
+    );
+  }
+
   public async save(record: SubmittedWalletTransaction) {
     this.records.set(record.idempotencyKey, record);
+  }
+
+  public async updateConfirmation(
+    transactionHash: string,
+    confirmationState: ConfirmationState,
+  ) {
+    const record = await this.getByHash(transactionHash);
+    if (record) record.confirmationState = confirmationState;
   }
 }
 
@@ -42,6 +63,16 @@ export class PostgresWalletTransactionSubmissionStore implements WalletTransacti
     return result.rows[0];
   }
 
+  public async getByHash(transactionHash: string) {
+    const result = await this.pool.query<SubmittedWalletTransaction>(
+      `SELECT idempotency_key AS "idempotencyKey", transaction_hash AS "transactionHash",
+        submission_status AS "submissionStatus", confirmation_state AS "confirmationState"
+       FROM wallet_transaction_submissions WHERE transaction_hash = $1`,
+      [transactionHash],
+    );
+    return result.rows[0];
+  }
+
   public async save(record: SubmittedWalletTransaction) {
     await this.pool.query(
       `INSERT INTO wallet_transaction_submissions
@@ -54,6 +85,17 @@ export class PostgresWalletTransactionSubmissionStore implements WalletTransacti
         record.submissionStatus,
         record.confirmationState,
       ],
+    );
+  }
+
+  public async updateConfirmation(
+    transactionHash: string,
+    confirmationState: ConfirmationState,
+  ) {
+    await this.pool.query(
+      `UPDATE wallet_transaction_submissions SET confirmation_state = $2
+       WHERE transaction_hash = $1`,
+      [transactionHash, confirmationState],
     );
   }
 }
@@ -148,6 +190,25 @@ export class WalletTransactionSubmissionService {
       confirmationState,
     };
     await this.store.save(record);
+    return record;
+  }
+
+  public async status(
+    transactionHash: string,
+  ): Promise<SubmittedWalletTransaction> {
+    const record = await this.store.getByHash(transactionHash);
+    if (!record) {
+      throw new WalletTransactionSubmissionError(
+        "TRANSACTION_NOT_FOUND",
+        "This transaction is not a Stelloc wallet submission",
+        404,
+      );
+    }
+    const confirmationState = await this.confirmationState(transactionHash);
+    if (confirmationState !== record.confirmationState) {
+      await this.store.updateConfirmation(transactionHash, confirmationState);
+      record.confirmationState = confirmationState;
+    }
     return record;
   }
 
