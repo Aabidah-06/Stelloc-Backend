@@ -1,0 +1,110 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  Account,
+  BASE_FEE,
+  Keypair,
+  Operation,
+  TransactionBuilder,
+} from "@stellar/stellar-sdk";
+
+import type { AppConfig } from "./config.js";
+import {
+  InMemoryWalletTransactionSubmissionStore,
+  WalletTransactionSubmissionError,
+  WalletTransactionSubmissionService,
+} from "./wallet-transaction-submission.js";
+
+const config: AppConfig = {
+  NODE_ENV: "test",
+  HOST: "127.0.0.1",
+  PORT: 3000,
+  LOG_LEVEL: "fatal",
+  STELLAR_RPC_URL: "https://soroban-testnet.stellar.org",
+  STELLAR_NETWORK_PASSPHRASE: "Test SDF Network ; September 2015",
+  STELLOC_VAULT_CONTRACT_ID:
+    "CDCBXLMB3SEFBLAOVKCFTLXV53A2MAUDD2WQ2SHLLN5WMAY4ARRPBPRF",
+  STELLOC_EVENT_START_LEDGER: 1,
+};
+
+function signedXdr() {
+  const keypair = Keypair.random();
+  const transaction = new TransactionBuilder(
+    new Account(keypair.publicKey(), "1"),
+    {
+      fee: BASE_FEE,
+      networkPassphrase: config.STELLAR_NETWORK_PASSPHRASE,
+    },
+  )
+    .addOperation(Operation.manageData({ name: "stelloc-test", value: "1" }))
+    .setTimeout(300)
+    .build();
+  transaction.sign(keypair);
+  return transaction.toXDR();
+}
+
+test("relays a signed wallet XDR once and reports pending confirmation", async () => {
+  let submitted = 0;
+  const service = new WalletTransactionSubmissionService(
+    config,
+    new InMemoryWalletTransactionSubmissionStore(),
+    {
+      sendTransaction: async () => {
+        submitted += 1;
+        return {
+          status: "PENDING",
+          hash: "a".repeat(64),
+          latestLedger: 10,
+          latestLedgerCloseTime: 0,
+        };
+      },
+      getTransaction: async () => ({
+        status: "NOT_FOUND",
+        txHash: "a".repeat(64),
+        latestLedger: 10,
+        latestLedgerCloseTime: 0,
+        oldestLedger: 1,
+        oldestLedgerCloseTime: 0,
+      }),
+    } as never,
+  );
+  const idempotencyKey = "24d18cc7-0c67-4e6c-a3d3-2ec06f326b9a";
+  const transactionXdr = signedXdr();
+
+  const first = await service.submit(transactionXdr, idempotencyKey);
+  const second = await service.submit(transactionXdr, idempotencyKey);
+
+  assert.equal(first.confirmationState, "pending");
+  assert.equal(second.transactionHash, first.transactionHash);
+  assert.equal(submitted, 1);
+});
+
+test("rejects an unsigned envelope before RPC submission", async () => {
+  const keypair = Keypair.random();
+  const unsigned = new TransactionBuilder(
+    new Account(keypair.publicKey(), "1"),
+    {
+      fee: BASE_FEE,
+      networkPassphrase: config.STELLAR_NETWORK_PASSPHRASE,
+    },
+  )
+    .addOperation(Operation.manageData({ name: "stelloc-test", value: "1" }))
+    .setTimeout(300)
+    .build()
+    .toXDR();
+  const service = new WalletTransactionSubmissionService(
+    config,
+    new InMemoryWalletTransactionSubmissionStore(),
+    {} as never,
+  );
+
+  await assert.rejects(
+    service.submit(unsigned, "788b957c-6a72-4bb0-8a9f-e17c68823f87"),
+    (error: unknown) => {
+      assert.ok(error instanceof WalletTransactionSubmissionError);
+      assert.equal(error.code, "UNSIGNED_TRANSACTION");
+      return true;
+    },
+  );
+});

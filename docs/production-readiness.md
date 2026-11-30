@@ -6,16 +6,16 @@ release ticket. A passing build does not override this gate.
 
 ## Required sign-off
 
-| Gate                  | Evidence required                                                                                             | Owner                    |
-| --------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------ |
-| Contract security     | Independent Soroban review, remediation of findings, verified WASM hash and mainnet deployment plan           | Smart-contract lead      |
-| Transaction integrity | Wallet signs; API accepts no secret keys, never signs/submits, and Testnet end-to-end flow passes             | Backend + frontend leads |
-| Access control        | Organisation tenant isolation, role/approval tests, and no self-approval                                      | Security lead            |
-| Auditability          | PostgreSQL audit migration applied, cursor recovery tested, source transaction hashes retained                | Data lead                |
-| Secrets               | Managed secret store, least privilege, rotation, no secrets in CI/logs/repository                             | Platform lead            |
-| Operations            | Encrypted backups restored in rehearsal; RPC/database monitoring, alerts, runbook and on-call contacts tested | Platform lead            |
-| Incident response     | Severity matrix, pause/disable procedure, communication owner and rollback rehearsal                          | Incident commander       |
-| Legal/treasury        | Asset, custody, user disclosures and organisational approvals documented for target jurisdiction              | Product owner            |
+| Gate                  | Evidence required                                                                                                                 | Owner                    |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| Contract security     | Independent Soroban review, remediation of findings, verified WASM hash and mainnet deployment plan                               | Smart-contract lead      |
+| Transaction integrity | Wallet signs; API accepts no secret keys, never signs, durably de-duplicates signed-XDR relay, and Testnet end-to-end flow passes | Backend + frontend leads |
+| Access control        | Organisation tenant isolation, role/approval tests, and no self-approval                                                          | Security lead            |
+| Auditability          | PostgreSQL audit migration applied, cursor recovery tested, source transaction hashes retained                                    | Data lead                |
+| Secrets               | Managed secret store, least privilege, rotation, no secrets in CI/logs/repository                                                 | Platform lead            |
+| Operations            | Encrypted backups restored in rehearsal; RPC/database monitoring, alerts, runbook and on-call contacts tested                     | Platform lead            |
+| Incident response     | Severity matrix, pause/disable procedure, communication owner and rollback rehearsal                                              | Incident commander       |
+| Legal/treasury        | Asset, custody, user disclosures and organisational approvals documented for target jurisdiction                                  | Product owner            |
 
 ## Release procedure
 
@@ -41,8 +41,9 @@ release ticket. A passing build does not override this gate.
 - [ ] Authentication and role checks are enforced server-side.
 - [ ] Organisation, vault and allocation scope cannot cross tenants.
 - [ ] Source account, network passphrase and contract ID are validated.
-- [ ] Unsigned transaction XDR is simulated; signed payloads and private keys
-      are neither accepted nor logged.
+- [ ] Unsigned transaction XDR is simulated; private keys are neither accepted
+      nor logged. A wallet-signed envelope may be relayed unchanged with a
+      durable idempotency key.
 - [ ] Contract policy remains authoritative for recipients, limits, expiry,
       balance and independent approval.
 - [ ] Audit event IDs are idempotent and cursors advance atomically with records.

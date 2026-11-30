@@ -10,14 +10,15 @@ or payment restrictions: those are enforced by `Stelloc-Contracts` on Soroban.
 - Payment request metadata and off-chain evidence references.
 - Reading/indexing allocation and payment events from Stellar RPC.
 - Preparing unsigned Soroban transactions for wallet signing.
+- Relaying signed wallet XDR to Testnet RPC with an idempotency record.
 - Audit views, exports, notifications, and reconciliation status.
 
 ## Contract integration boundary
 
 The backend prepares unsigned transactions for a connected wallet to sign. It
-never accepts or holds treasury private keys, never signs, and never submits a
-transaction on the user's behalf. It must not mirror or override policy
-decisions.
+never accepts or holds treasury private keys and never signs. It may relay a
+wallet-signed XDR to Testnet RPC, using a caller-provided idempotency key; this
+does not let it alter the signed transaction or override contract policy.
 
 The first supported contract actions are:
 
@@ -50,6 +51,13 @@ the deployed Testnet vault. `POST /v1/vault/transactions` validates one of the
 five supported actions and returns simulated, unsigned transaction XDR for the
 user's wallet to sign. Request bodies are strict: secret-key fields are
 rejected rather than stored or ignored.
+
+`POST /v1/vault/transactions/submit` accepts only `{ "signedTransactionXdr":
+"..." }` plus a UUID `Idempotency-Key` header. It verifies that the envelope
+has a wallet signature, relays it to the configured RPC, and returns its hash
+with a `pending`, `success`, or `failed` confirmation state. Apply
+[`db/migrations/003_wallet_transaction_submissions.sql`](db/migrations/003_wallet_transaction_submissions.sql)
+in production so retries are durable.
 
 ## Vault audit index
 

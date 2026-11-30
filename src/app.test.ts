@@ -96,6 +96,24 @@ test("the API rejects private key fields in vault transaction input", async (t) 
   assert.equal(response.json().error.code, "INVALID_REQUEST");
 });
 
+test("the signed-XDR relay rejects secret key fields", async (t) => {
+  const app = buildApp(config);
+  t.after(() => app.close());
+
+  const response = await app.inject({
+    method: "POST",
+    url: "/v1/vault/transactions/submit",
+    headers: { "idempotency-key": "a9d8061a-3704-4a5b-9eb5-f84dbe6eb664" },
+    payload: {
+      signedTransactionXdr: "not-a-secret-key",
+      secretKey: "SENSITIVE_KEY_MUST_NEVER_BE_ACCEPTED",
+    },
+  });
+
+  assert.equal(response.statusCode, 400);
+  assert.equal(response.json().error.code, "INVALID_REQUEST");
+});
+
 test("the API exposes allocation and payment audit histories", async (t) => {
   const store = new InMemoryVaultAuditStore();
   await store.savePage(config.STELLOC_VAULT_CONTRACT_ID, "cursor", [

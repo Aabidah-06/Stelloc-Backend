@@ -12,6 +12,11 @@ import {
   PostgresVaultAuditStore,
   VaultAuditIndexer,
 } from "./vault-audit.js";
+import {
+  InMemoryWalletTransactionSubmissionStore,
+  PostgresWalletTransactionSubmissionStore,
+  WalletTransactionSubmissionService,
+} from "./wallet-transaction-submission.js";
 
 async function start(): Promise<void> {
   try {
@@ -22,11 +27,18 @@ async function start(): Promise<void> {
     const auditStore = databasePool
       ? new PostgresVaultAuditStore(databasePool)
       : new InMemoryVaultAuditStore();
+    const submissionStore = databasePool
+      ? new PostgresWalletTransactionSubmissionStore(databasePool)
+      : new InMemoryWalletTransactionSubmissionStore();
     const app = buildApp(config, {
       approvalAuthorization: new ApprovalAuthorizationService(
         new OrganizationRepository(),
       ),
       vaultTransactions: new VaultTransactionService(config),
+      walletTransactionSubmission: new WalletTransactionSubmissionService(
+        config,
+        submissionStore,
+      ),
       vaultAuditIndexer: new VaultAuditIndexer(config, auditStore),
       vaultAuditStore: auditStore,
     });

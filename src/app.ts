@@ -12,6 +12,10 @@ import {
   type VaultTransactionRequest,
 } from "./vault-transaction-service.js";
 import { VaultAuditIndexer, type VaultAuditStore } from "./vault-audit.js";
+import {
+  WalletTransactionSubmissionError,
+  WalletTransactionSubmissionService,
+} from "./wallet-transaction-submission.js";
 
 const paymentApprovalAuthorizationSchema = z.object({
   organizationId: z.string().uuid(),
@@ -24,6 +28,10 @@ const paymentApprovalAuthorizationSchema = z.object({
 const positiveInteger = z.string().regex(/^\d+$/);
 const positiveAmount = z.string().regex(/^[1-9]\d*$/);
 const stellarAddress = z.string().min(1);
+const signedTransactionSchema = z
+  .object({ signedTransactionXdr: z.string().min(1).max(100_000) })
+  .strict();
+const idempotencyKeySchema = z.string().uuid();
 const vaultTransactionSchema = z.discriminatedUnion("action", [
   z
     .object({
@@ -76,6 +84,7 @@ const vaultTransactionSchema = z.discriminatedUnion("action", [
 export interface AppDependencies {
   approvalAuthorization?: ApprovalAuthorizationService;
   vaultTransactions?: VaultTransactionService;
+  walletTransactionSubmission?: WalletTransactionSubmissionService;
   vaultAuditIndexer?: VaultAuditIndexer;
   vaultAuditStore?: VaultAuditStore;
 }
@@ -157,6 +166,49 @@ export function buildApp(
       );
     } catch (error) {
       if (error instanceof VaultTransactionError) {
+        return reply.status(error.statusCode).send({
+          error: {
+            code: error.code,
+            message: error.message,
+            requestId: request.id,
+          },
+        });
+      }
+      throw error;
+    }
+  });
+
+  app.post("/v1/vault/transactions/submit", async (request, reply) => {
+    const parsed = signedTransactionSchema.safeParse(request.body);
+    const idempotencyKey = idempotencyKeySchema.safeParse(
+      request.headers["idempotency-key"],
+    );
+    if (!parsed.success || !idempotencyKey.success) {
+      return reply.status(400).send({
+        error: {
+          code: "INVALID_REQUEST",
+          message:
+            "A signed transaction XDR and UUID Idempotency-Key header are required",
+          requestId: request.id,
+        },
+      });
+    }
+    if (!dependencies.walletTransactionSubmission) {
+      return reply.status(503).send({
+        error: {
+          code: "TRANSACTION_SUBMISSION_UNAVAILABLE",
+          message: "Wallet transaction submission is not configured",
+          requestId: request.id,
+        },
+      });
+    }
+    try {
+      return await dependencies.walletTransactionSubmission.submit(
+        parsed.data.signedTransactionXdr,
+        idempotencyKey.data,
+      );
+    } catch (error) {
+      if (error instanceof WalletTransactionSubmissionError) {
         return reply.status(error.statusCode).send({
           error: {
             code: error.code,
