@@ -10,6 +10,7 @@ import {
   OrganizationRepository,
   PostgresOrganizationRepository,
 } from "./organizations.js";
+import { OrganizationAdministrationService } from "./organization-administration.js";
 import { VaultTransactionService } from "./vault-transaction-service.js";
 import {
   InMemoryVaultAuditStore,
@@ -34,14 +35,16 @@ async function start(): Promise<void> {
     const submissionStore = databasePool
       ? new PostgresWalletTransactionSubmissionStore(databasePool)
       : new InMemoryWalletTransactionSubmissionStore();
+    const organizations = databasePool
+      ? new PostgresOrganizationRepository(databasePool)
+      : new OrganizationRepository();
     const app = buildApp(config, {
       accessControl: config.STELLOC_ACCESS_TOKENS
         ? new AccessControl(config)
         : undefined,
-      approvalAuthorization: new ApprovalAuthorizationService(
-        databasePool
-          ? new PostgresOrganizationRepository(databasePool)
-          : new OrganizationRepository(),
+      approvalAuthorization: new ApprovalAuthorizationService(organizations),
+      organizationAdministration: new OrganizationAdministrationService(
+        organizations,
       ),
       vaultTransactions: new VaultTransactionService(config),
       walletTransactionSubmission: new WalletTransactionSubmissionService(

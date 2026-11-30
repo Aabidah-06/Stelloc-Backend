@@ -40,7 +40,14 @@ export interface OrganizationStore {
   }): Promise<boolean>;
 }
 
-export class OrganizationRepository implements OrganizationStore {
+export interface OrganizationAdministrationStore extends OrganizationStore {
+  createMember(member: Member): Promise<void>;
+  grantMemberRole(memberId: string, role: MemberRole): Promise<void>;
+  createApprovalAuthority(authority: ApprovalAuthority): Promise<void>;
+  revokeApprovalAuthority(id: string, organizationId: string): Promise<void>;
+}
+
+export class OrganizationRepository implements OrganizationAdministrationStore {
   private readonly organizations = new Map<string, Organization>();
   private readonly members = new Map<string, Member>();
   private readonly roles = new Map<string, Set<MemberRole>>();
@@ -77,6 +84,24 @@ export class OrganizationRepository implements OrganizationStore {
     }
     this.approvalAuthorities.set(authority.id, authority);
   }
+  public async createMember(member: Member) {
+    this.addMember(member);
+  }
+  public async grantMemberRole(memberId: string, role: MemberRole) {
+    this.grantRole(memberId, role);
+  }
+  public async createApprovalAuthority(authority: ApprovalAuthority) {
+    this.addApprovalAuthority(authority);
+  }
+  public async revokeApprovalAuthority(id: string, organizationId: string) {
+    const authority = this.approvalAuthorities.get(id);
+    if (!authority || authority.organizationId !== organizationId)
+      throw new OrganizationError(
+        "APPROVAL_AUTHORITY_NOT_FOUND",
+        "Approval authority does not exist",
+      );
+    authority.active = false;
+  }
 
   public async getMember(memberId: string): Promise<Member | undefined> {
     return this.members.get(memberId);
@@ -111,7 +136,7 @@ export class OrganizationRepository implements OrganizationStore {
   }
 }
 
-export class PostgresOrganizationRepository implements OrganizationStore {
+export class PostgresOrganizationRepository implements OrganizationAdministrationStore {
   public constructor(private readonly pool: import("pg").Pool) {}
   public async getMember(memberId: string): Promise<Member | undefined> {
     const result = await this.pool.query<Member>(
@@ -143,6 +168,46 @@ export class PostgresOrganizationRepository implements OrganizationStore {
       ],
     );
     return (result.rowCount ?? 0) > 0;
+  }
+  public async createMember(member: Member) {
+    await this.pool.query(
+      `INSERT INTO members (id, organization_id, stellar_address, display_name) VALUES ($1, $2, $3, $4)`,
+      [
+        member.id,
+        member.organizationId,
+        member.stellarAddress,
+        member.displayName,
+      ],
+    );
+  }
+  public async grantMemberRole(memberId: string, role: MemberRole) {
+    await this.pool.query(
+      `INSERT INTO member_roles (organization_id, member_id, role) SELECT organization_id, id, $2 FROM members WHERE id = $1 ON CONFLICT DO NOTHING`,
+      [memberId, role],
+    );
+  }
+  public async createApprovalAuthority(authority: ApprovalAuthority) {
+    await this.pool.query(
+      `INSERT INTO approval_authorities (id, organization_id, member_id, vault_contract_id, allocation_id, active) VALUES ($1, $2, $3, $4, $5, true)`,
+      [
+        authority.id,
+        authority.organizationId,
+        authority.memberId,
+        authority.vaultContractId,
+        authority.allocationId,
+      ],
+    );
+  }
+  public async revokeApprovalAuthority(id: string, organizationId: string) {
+    const result = await this.pool.query(
+      `UPDATE approval_authorities SET active = false, revoked_at = NOW() WHERE id = $1 AND organization_id = $2 AND active = true`,
+      [id, organizationId],
+    );
+    if ((result.rowCount ?? 0) === 0)
+      throw new OrganizationError(
+        "APPROVAL_AUTHORITY_NOT_FOUND",
+        "Approval authority does not exist",
+      );
   }
 }
 

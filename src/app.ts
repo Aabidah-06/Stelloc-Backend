@@ -1,6 +1,13 @@
-import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
+import Fastify, {
+  type FastifyError,
+  type FastifyInstance,
+  type FastifyReply,
+  type FastifyRequest,
+} from "fastify";
 import { z } from "zod";
 import { AccessControl, AccessControlError } from "./access-control.js";
+import { OrganizationAdministrationService } from "./organization-administration.js";
+import { OrganizationError, memberRoles } from "./organizations.js";
 
 import {
   ApprovalAuthorizationService,
@@ -34,6 +41,23 @@ const signedTransactionSchema = z
   .strict();
 const idempotencyKeySchema = z.string().uuid();
 const transactionHashSchema = z.string().regex(/^[a-f0-9]{64}$/i);
+const memberSchema = z
+  .object({
+    id: z.string().uuid(),
+    stellarAddress: stellarAddress,
+    displayName: z.string().min(1).max(160),
+  })
+  .strict();
+const roleSchema = z
+  .object({ memberId: z.string().uuid(), role: z.enum(memberRoles) })
+  .strict();
+const authoritySchema = z
+  .object({
+    memberId: z.string().uuid(),
+    vaultContractId: z.string().min(1),
+    allocationId: positiveInteger,
+  })
+  .strict();
 const vaultTransactionSchema = z.discriminatedUnion("action", [
   z
     .object({
@@ -90,6 +114,7 @@ export interface AppDependencies {
   vaultAuditIndexer?: VaultAuditIndexer;
   vaultAuditStore?: VaultAuditStore;
   accessControl?: AccessControl;
+  organizationAdministration?: OrganizationAdministrationService;
 }
 
 export function buildApp(
@@ -126,6 +151,130 @@ export function buildApp(
     service: "stelloc-backend",
     environment: config.NODE_ENV,
   }));
+  const admin = async (request: FastifyRequest, reply: FastifyReply) => {
+    if (!accessControl || !dependencies.organizationAdministration)
+      return undefined;
+    try {
+      return accessControl.authenticate(
+        request.headers.authorization,
+        request.headers["x-stelloc-organization-id"] as string | undefined,
+      );
+    } catch (error) {
+      if (error instanceof AccessControlError) {
+        reply
+          .status(401)
+          .send({
+            error: {
+              code: error.code,
+              message: error.message,
+              requestId: request.id,
+            },
+          });
+        return undefined;
+      }
+      throw error;
+    }
+  };
+  app.post("/v1/organization/members", async (request, reply) => {
+    const input = memberSchema.safeParse(request.body);
+    const principal = await admin(request, reply);
+    if (!principal) return;
+    if (!input.success)
+      return reply
+        .status(400)
+        .send({
+          error: {
+            code: "INVALID_REQUEST",
+            message: "Member input is invalid",
+            requestId: request.id,
+          },
+        });
+    try {
+      await dependencies.organizationAdministration!.addMember(
+        principal,
+        input.data,
+      );
+      return reply.status(201).send({ member: input.data });
+    } catch (error) {
+      return organizationError(error, request.id, reply);
+    }
+  });
+  app.post("/v1/organization/roles", async (request, reply) => {
+    const input = roleSchema.safeParse(request.body);
+    const principal = await admin(request, reply);
+    if (!principal) return;
+    if (!input.success)
+      return reply
+        .status(400)
+        .send({
+          error: {
+            code: "INVALID_REQUEST",
+            message: "Role input is invalid",
+            requestId: request.id,
+          },
+        });
+    try {
+      await dependencies.organizationAdministration!.grantRole(
+        principal,
+        input.data.memberId,
+        input.data.role,
+      );
+      return reply.status(201).send({ granted: true });
+    } catch (error) {
+      return organizationError(error, request.id, reply);
+    }
+  });
+  app.post("/v1/organization/approval-authorities", async (request, reply) => {
+    const input = authoritySchema.safeParse(request.body);
+    const principal = await admin(request, reply);
+    if (!principal) return;
+    if (!input.success)
+      return reply
+        .status(400)
+        .send({
+          error: {
+            code: "INVALID_REQUEST",
+            message: "Approval authority input is invalid",
+            requestId: request.id,
+          },
+        });
+    try {
+      await dependencies.organizationAdministration!.createAuthority(
+        principal,
+        input.data,
+      );
+      return reply.status(201).send({ created: true });
+    } catch (error) {
+      return organizationError(error, request.id, reply);
+    }
+  });
+  app.delete(
+    "/v1/organization/approval-authorities/:id",
+    async (request, reply) => {
+      const id = z.object({ id: z.string().uuid() }).safeParse(request.params);
+      const principal = await admin(request, reply);
+      if (!principal) return;
+      if (!id.success)
+        return reply
+          .status(400)
+          .send({
+            error: {
+              code: "INVALID_REQUEST",
+              message: "Authority ID is invalid",
+              requestId: request.id,
+            },
+          });
+      try {
+        await dependencies.organizationAdministration!.revokeAuthority(
+          principal,
+          id.data.id,
+        );
+        return reply.status(204).send();
+      } catch (error) {
+        return organizationError(error, request.id, reply);
+      }
+    },
+  );
 
   app.post("/v1/payment-approvals/authorize", async (request, reply) => {
     const parsed = paymentApprovalAuthorizationSchema.safeParse(request.body);
@@ -406,4 +555,16 @@ export function buildApp(
   });
 
   return app;
+}
+
+function organizationError(
+  error: unknown,
+  requestId: string,
+  reply: FastifyReply,
+) {
+  if (error instanceof OrganizationError)
+    return reply
+      .status(403)
+      .send({ error: { code: error.code, message: error.message, requestId } });
+  throw error;
 }
