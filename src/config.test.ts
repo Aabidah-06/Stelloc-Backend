@@ -47,6 +47,7 @@ test("rejects Testnet configuration in production", () => {
         DATABASE_URL: "postgresql://user:password@db.example/stelloc",
         STELLOC_ACCESS_TOKENS:
           '[{"token":"not-a-real-secret","organizationId":"org","memberId":"member"}]',
+        STELLOC_ALLOWED_ORIGINS: "https://app.example.org",
       }),
     (error: unknown) => {
       assert.ok(error instanceof ConfigurationError);
@@ -66,6 +67,20 @@ test("accepts explicit Mainnet production configuration", () => {
     DATABASE_URL: "postgresql://user:password@db.example/stelloc",
     STELLOC_ACCESS_TOKENS:
       '[{"token":"not-a-real-secret","organizationId":"org","memberId":"member"}]',
+    STELLOC_ALLOWED_ORIGINS: "https://app.example.org",
   });
   assert.equal(config.NODE_ENV, "production");
+});
+
+test("requires an explicit browser origin allowlist in production", () => {
+  assert.throws(() =>
+    readConfig({
+      ...validEnvironment,
+      NODE_ENV: "production",
+      STELLAR_RPC_URL: "https://soroban-rpc.mainnet.example",
+      STELLAR_NETWORK_PASSPHRASE: STELLAR_MAINNET_PASSPHRASE,
+      DATABASE_URL: "postgresql://user:password@db.example/stelloc",
+      STELLOC_ACCESS_TOKENS: "[]",
+    }),
+  );
 });

@@ -123,6 +123,7 @@ export function buildApp(
   dependencies: AppDependencies = {},
 ): FastifyInstance {
   const app = Fastify({
+    bodyLimit: 100_000,
     logger: {
       level: config.LOG_LEVEL,
       redact: {
@@ -139,6 +140,55 @@ export function buildApp(
         remove: true,
       },
     },
+  });
+  const allowedOrigins = new Set(
+    (config.STELLOC_ALLOWED_ORIGINS ?? "")
+      .split(",")
+      .map((value) => value.trim())
+      .filter(Boolean),
+  );
+  const rateWindows = new Map<string, { count: number; startedAt: number }>();
+  app.addHook("onRequest", async (request, reply) => {
+    reply.header("X-Content-Type-Options", "nosniff");
+    reply.header("X-Frame-Options", "DENY");
+    reply.header("Referrer-Policy", "no-referrer");
+    reply.header(
+      "Content-Security-Policy",
+      "default-src 'none'; frame-ancestors 'none'",
+    );
+    const origin = request.headers.origin;
+    if (origin && !allowedOrigins.has(origin))
+      return reply.status(403).send({
+        error: {
+          code: "ORIGIN_FORBIDDEN",
+          message: "Origin is not allowed",
+          requestId: request.id,
+        },
+      });
+    if (origin)
+      reply
+        .header("Access-Control-Allow-Origin", origin)
+        .header("Vary", "Origin");
+    if (!request.url.startsWith("/v1/")) return;
+    const now = Date.now();
+    const current = rateWindows.get(request.ip);
+    const window =
+      !current || now - current.startedAt >= 60_000
+        ? { count: 0, startedAt: now }
+        : current;
+    window.count += 1;
+    rateWindows.set(request.ip, window);
+    if (window.count > (config.STELLOC_RATE_LIMIT_MAX ?? 120))
+      return reply
+        .status(429)
+        .header("Retry-After", "60")
+        .send({
+          error: {
+            code: "RATE_LIMITED",
+            message: "Too many requests",
+            requestId: request.id,
+          },
+        });
   });
   const accessControl = dependencies.accessControl;
   if (accessControl)
