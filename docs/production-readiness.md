@@ -6,16 +6,16 @@ release ticket. A passing build does not override this gate.
 
 ## Required sign-off
 
-| Gate | Evidence required | Owner |
-| --- | --- | --- |
-| Contract security | Independent Soroban review, remediation of findings, verified WASM hash and mainnet deployment plan | Smart-contract lead |
-| Transaction integrity | Wallet signs; API accepts no secret keys, never signs/submits, and Testnet end-to-end flow passes | Backend + frontend leads |
-| Access control | Organisation tenant isolation, role/approval tests, and no self-approval | Security lead |
-| Auditability | PostgreSQL audit migration applied, cursor recovery tested, source transaction hashes retained | Data lead |
-| Secrets | Managed secret store, least privilege, rotation, no secrets in CI/logs/repository | Platform lead |
-| Operations | Encrypted backups restored in rehearsal; RPC/database monitoring, alerts, runbook and on-call contacts tested | Platform lead |
-| Incident response | Severity matrix, pause/disable procedure, communication owner and rollback rehearsal | Incident commander |
-| Legal/treasury | Asset, custody, user disclosures and organisational approvals documented for target jurisdiction | Product owner |
+| Gate                  | Evidence required                                                                                             | Owner                    |
+| --------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| Contract security     | Independent Soroban review, remediation of findings, verified WASM hash and mainnet deployment plan           | Smart-contract lead      |
+| Transaction integrity | Wallet signs; API accepts no secret keys, never signs/submits, and Testnet end-to-end flow passes             | Backend + frontend leads |
+| Access control        | Organisation tenant isolation, role/approval tests, and no self-approval                                      | Security lead            |
+| Auditability          | PostgreSQL audit migration applied, cursor recovery tested, source transaction hashes retained                | Data lead                |
+| Secrets               | Managed secret store, least privilege, rotation, no secrets in CI/logs/repository                             | Platform lead            |
+| Operations            | Encrypted backups restored in rehearsal; RPC/database monitoring, alerts, runbook and on-call contacts tested | Platform lead            |
+| Incident response     | Severity matrix, pause/disable procedure, communication owner and rollback rehearsal                          | Incident commander       |
+| Legal/treasury        | Asset, custody, user disclosures and organisational approvals documented for target jurisdiction              | Product owner            |
 
 ## Release procedure
 
