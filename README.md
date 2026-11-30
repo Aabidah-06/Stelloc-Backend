@@ -122,6 +122,11 @@ Mainnet is blocked. See the mandatory
 security, Testnet release, backup, monitoring and incident-response sign-offs
 required before real funds can be supported.
 
+For the mandatory real-wallet Testnet release journey, use the
+[`testnet rehearsal procedure`](docs/testnet-release-rehearsal.md) and attach
+the completed evidence template to the release ticket. The API never receives
+wallet secret keys; wallets sign their own XDR.
+
 ## Organisation roles and approval authority
 
 The database schema begins in
