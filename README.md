@@ -77,6 +77,13 @@ npm run check
 GitHub Actions runs the combined checks and build for pull requests and pushes
 to `main`.
 
+## Mainnet status
+
+Mainnet is blocked. See the mandatory
+[production-readiness gate](docs/production-readiness.md) for the operational,
+security, Testnet release, backup, monitoring and incident-response sign-offs
+required before real funds can be supported.
+
 ## Organisation roles and approval authority
 
 The database schema begins in
