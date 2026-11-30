@@ -29,6 +29,9 @@ release ticket. A passing build does not override this gate.
    all gates are complete. Until then, deployments must use Testnet credentials
    and the Testnet network passphrase.
 
+Use the [legal, custody and treasury sign-off pack](legal-treasury-signoff.md)
+to collect the non-technical approvals required for this gate.
+
 ## Incident minimums
 
 - Stop new transaction preparation when transaction integrity is uncertain.
