@@ -47,6 +47,7 @@ test("rejects Testnet configuration in production", () => {
         DATABASE_URL: "postgresql://user:password@db.example/stelloc",
         STELLOC_ACCESS_TOKENS:
           '[{"token":"not-a-real-secret","organizationId":"org","memberId":"member"}]',
+        STELLOC_ALLOWED_ORIGINS: "https://app.example.org",
       }),
     (error: unknown) => {
       assert.ok(error instanceof ConfigurationError);
