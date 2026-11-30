@@ -5,7 +5,10 @@ import { Pool } from "pg";
 import { ApprovalAuthorizationService } from "./approval-authorization.js";
 import { buildApp } from "./app.js";
 import { ConfigurationError, readConfig } from "./config.js";
-import { OrganizationRepository } from "./organizations.js";
+import {
+  OrganizationRepository,
+  PostgresOrganizationRepository,
+} from "./organizations.js";
 import { VaultTransactionService } from "./vault-transaction-service.js";
 import {
   InMemoryVaultAuditStore,
@@ -32,7 +35,9 @@ async function start(): Promise<void> {
       : new InMemoryWalletTransactionSubmissionStore();
     const app = buildApp(config, {
       approvalAuthorization: new ApprovalAuthorizationService(
-        new OrganizationRepository(),
+        databasePool
+          ? new PostgresOrganizationRepository(databasePool)
+          : new OrganizationRepository(),
       ),
       vaultTransactions: new VaultTransactionService(config),
       walletTransactionSubmission: new WalletTransactionSubmissionService(

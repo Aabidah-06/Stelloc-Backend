@@ -74,6 +74,12 @@ with the PostgreSQL migration runner before production and set `DATABASE_URL`.
 The production configuration refuses to start without it. Development without
 `DATABASE_URL` uses an in-memory store for fast local testing only.
 
+The same database is used for organisations, member roles and allocation-scoped
+approval authorities from migration `001_organizations_roles.sql`. With
+`DATABASE_URL` configured, approval decisions are read from PostgreSQL and
+therefore survive backend restarts; the in-memory organisation repository is
+development-only.
+
 ## Quality commands
 
 ```sh

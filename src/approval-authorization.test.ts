@@ -62,16 +62,16 @@ test("supports every Stelloc organization role", () => {
   ]);
 });
 
-test("allows a distinct authorized approver", () => {
-  assert.doesNotThrow(() =>
+test("allows a distinct authorized approver", async () => {
+  await assert.doesNotReject(() =>
     createAuthorizationService().authorizePaymentApproval(validInput),
   );
 });
 
-test("rejects requester self-approval even when other permissions exist", () => {
+test("rejects requester self-approval even when other permissions exist", async () => {
   const service = createAuthorizationService();
 
-  assert.throws(
+  await assert.rejects(
     () =>
       service.authorizePaymentApproval({
         ...validInput,
@@ -85,10 +85,10 @@ test("rejects requester self-approval even when other permissions exist", () => 
   );
 });
 
-test("requires allocation-specific approval authority", () => {
+test("requires allocation-specific approval authority", async () => {
   const service = createAuthorizationService();
 
-  assert.throws(
+  await assert.rejects(
     () =>
       service.authorizePaymentApproval({ ...validInput, allocationId: "2" }),
     (error: unknown) => {

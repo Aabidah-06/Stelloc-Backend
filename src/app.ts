@@ -124,7 +124,9 @@ export function buildApp(
     }
 
     try {
-      dependencies.approvalAuthorization.authorizePaymentApproval(parsed.data);
+      await dependencies.approvalAuthorization.authorizePaymentApproval(
+        parsed.data,
+      );
       return { authorized: true };
     } catch (error) {
       if (isApprovalAuthorizationError(error)) {

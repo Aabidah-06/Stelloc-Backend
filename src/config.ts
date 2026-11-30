@@ -34,7 +34,7 @@ export function readConfig(
   if (parsed.success) {
     if (parsed.data.NODE_ENV === "production" && !parsed.data.DATABASE_URL) {
       throw new ConfigurationError([
-        "DATABASE_URL: is required in production for durable audit records",
+        "DATABASE_URL: is required in production for durable audit and authorization records",
       ]);
     }
     return parsed.data;

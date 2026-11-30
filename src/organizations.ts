@@ -29,7 +29,18 @@ export interface ApprovalAuthority {
   active: boolean;
 }
 
-export class OrganizationRepository {
+export interface OrganizationStore {
+  getMember(memberId: string): Promise<Member | undefined>;
+  hasRole(memberId: string, role: MemberRole): Promise<boolean>;
+  hasActiveApprovalAuthority(input: {
+    organizationId: string;
+    memberId: string;
+    vaultContractId: string;
+    allocationId: string;
+  }): Promise<boolean>;
+}
+
+export class OrganizationRepository implements OrganizationStore {
   private readonly organizations = new Map<string, Organization>();
   private readonly members = new Map<string, Member>();
   private readonly roles = new Map<string, Set<MemberRole>>();
@@ -67,20 +78,20 @@ export class OrganizationRepository {
     this.approvalAuthorities.set(authority.id, authority);
   }
 
-  public getMember(memberId: string): Member | undefined {
+  public async getMember(memberId: string): Promise<Member | undefined> {
     return this.members.get(memberId);
   }
 
-  public hasRole(memberId: string, role: MemberRole): boolean {
+  public async hasRole(memberId: string, role: MemberRole): Promise<boolean> {
     return this.roles.get(memberId)?.has(role) ?? false;
   }
 
-  public hasActiveApprovalAuthority(input: {
+  public async hasActiveApprovalAuthority(input: {
     organizationId: string;
     memberId: string;
     vaultContractId: string;
     allocationId: string;
-  }): boolean {
+  }): Promise<boolean> {
     return [...this.approvalAuthorities.values()].some(
       (authority) =>
         authority.active &&
@@ -97,6 +108,41 @@ export class OrganizationRepository {
       throw new OrganizationError("MEMBER_NOT_FOUND", "Member does not exist");
     }
     return member;
+  }
+}
+
+export class PostgresOrganizationRepository implements OrganizationStore {
+  public constructor(private readonly pool: import("pg").Pool) {}
+  public async getMember(memberId: string): Promise<Member | undefined> {
+    const result = await this.pool.query<Member>(
+      `SELECT id, organization_id AS "organizationId", stellar_address AS "stellarAddress", display_name AS "displayName" FROM members WHERE id = $1`,
+      [memberId],
+    );
+    return result.rows[0];
+  }
+  public async hasRole(memberId: string, role: MemberRole): Promise<boolean> {
+    const result = await this.pool.query(
+      "SELECT 1 FROM member_roles WHERE member_id = $1 AND role = $2",
+      [memberId, role],
+    );
+    return (result.rowCount ?? 0) > 0;
+  }
+  public async hasActiveApprovalAuthority(input: {
+    organizationId: string;
+    memberId: string;
+    vaultContractId: string;
+    allocationId: string;
+  }): Promise<boolean> {
+    const result = await this.pool.query(
+      `SELECT 1 FROM approval_authorities WHERE organization_id = $1 AND member_id = $2 AND vault_contract_id = $3 AND allocation_id = $4 AND active = true`,
+      [
+        input.organizationId,
+        input.memberId,
+        input.vaultContractId,
+        input.allocationId,
+      ],
+    );
+    return (result.rowCount ?? 0) > 0;
   }
 }
 

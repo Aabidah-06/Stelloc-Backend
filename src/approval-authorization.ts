@@ -1,4 +1,4 @@
-import { OrganizationError, OrganizationRepository } from "./organizations.js";
+import { OrganizationError, type OrganizationStore } from "./organizations.js";
 
 export interface PaymentApprovalAuthorizationInput {
   organizationId: string;
@@ -9,11 +9,11 @@ export interface PaymentApprovalAuthorizationInput {
 }
 
 export class ApprovalAuthorizationService {
-  public constructor(private readonly organizations: OrganizationRepository) {}
+  public constructor(private readonly organizations: OrganizationStore) {}
 
-  public authorizePaymentApproval(
+  public async authorizePaymentApproval(
     input: PaymentApprovalAuthorizationInput,
-  ): void {
+  ): Promise<void> {
     if (input.requesterMemberId === input.approverMemberId) {
       throw new ApprovalAuthorizationError(
         "SELF_APPROVAL_FORBIDDEN",
@@ -21,34 +21,34 @@ export class ApprovalAuthorizationService {
       );
     }
 
-    const requester = this.requireMemberInOrganization(
+    const requester = await this.requireMemberInOrganization(
       input.requesterMemberId,
       input.organizationId,
     );
-    const approver = this.requireMemberInOrganization(
+    const approver = await this.requireMemberInOrganization(
       input.approverMemberId,
       input.organizationId,
     );
 
-    if (!this.organizations.hasRole(requester.id, "requester")) {
+    if (!(await this.organizations.hasRole(requester.id, "requester"))) {
       throw new ApprovalAuthorizationError(
         "REQUESTER_ROLE_REQUIRED",
         "The payment requester does not have the requester role",
       );
     }
-    if (!this.organizations.hasRole(approver.id, "approver")) {
+    if (!(await this.organizations.hasRole(approver.id, "approver"))) {
       throw new ApprovalAuthorizationError(
         "APPROVER_ROLE_REQUIRED",
         "The approving member does not have the approver role",
       );
     }
     if (
-      !this.organizations.hasActiveApprovalAuthority({
+      !(await this.organizations.hasActiveApprovalAuthority({
         organizationId: input.organizationId,
         memberId: approver.id,
         vaultContractId: input.vaultContractId,
         allocationId: input.allocationId,
-      })
+      }))
     ) {
       throw new ApprovalAuthorizationError(
         "APPROVAL_AUTHORITY_REQUIRED",
@@ -57,11 +57,11 @@ export class ApprovalAuthorizationService {
     }
   }
 
-  private requireMemberInOrganization(
+  private async requireMemberInOrganization(
     memberId: string,
     organizationId: string,
   ) {
-    const member = this.organizations.getMember(memberId);
+    const member = await this.organizations.getMember(memberId);
     if (!member) {
       throw new ApprovalAuthorizationError(
         "MEMBER_NOT_FOUND",
