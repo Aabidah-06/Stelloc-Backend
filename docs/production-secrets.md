@@ -26,9 +26,11 @@ the Testnet network passphrase, and RPC URLs that identify as Testnet.
 Fastify removes authorization, organisation, idempotency and known
 secret-bearing request fields from logs. Configuration errors report variable
 names only, never values. GitHub Actions runs Gitleaks for every pull request
-and push. Treat a scan finding as a security incident: revoke the exposed
-credential first, then remove it from source and history with security-owner
-approval.
+and push. The scanner allowlists only the tracked local `.env.example` and
+configuration-test fixtures; production source and deployment configuration
+remain scanned. Treat a scan finding as a security incident: revoke the
+exposed credential first, then remove it from source and history with
+security-owner approval.
 
 ## Rotation rehearsal
 
