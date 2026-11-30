@@ -115,6 +115,7 @@ export interface AppDependencies {
   vaultAuditStore?: VaultAuditStore;
   accessControl?: AccessControl;
   organizationAdministration?: OrganizationAdministrationService;
+  readiness?: () => Promise<void>;
 }
 
 export function buildApp(
@@ -168,6 +169,17 @@ export function buildApp(
     service: "stelloc-backend",
     environment: config.NODE_ENV,
   }));
+  app.get("/ready", async (_request, reply) => {
+    try {
+      await dependencies.readiness?.();
+      return { status: "ready", service: "stelloc-backend" };
+    } catch {
+      return reply.status(503).send({
+        status: "not_ready",
+        service: "stelloc-backend",
+      });
+    }
+  });
   const admin = async (request: FastifyRequest, reply: FastifyReply) => {
     if (!accessControl || !dependencies.organizationAdministration)
       return undefined;

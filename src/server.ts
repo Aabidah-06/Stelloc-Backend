@@ -42,6 +42,11 @@ async function start(): Promise<void> {
       ? new PostgresOrganizationRepository(databasePool)
       : new OrganizationRepository();
     const app = buildApp(config, {
+      readiness: databasePool
+        ? async () => {
+            await databasePool.query("SELECT 1");
+          }
+        : undefined,
       accessControl: config.STELLOC_ACCESS_TOKENS
         ? new AccessControl(config)
         : undefined,
