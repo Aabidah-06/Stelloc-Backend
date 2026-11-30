@@ -20,6 +20,12 @@ export class OrganizationAdministrationService {
       ...input,
       organizationId: principal.organizationId,
     });
+    await this.event(
+      principal,
+      "member_created",
+      { memberId: input.id },
+      input.id,
+    );
   }
   public async grantRole(
     principal: AuthenticatedPrincipal,
@@ -34,6 +40,7 @@ export class OrganizationAdministrationService {
         "Member does not exist in this organization",
       );
     await this.store.grantMemberRole(memberId, role);
+    await this.event(principal, "role_granted", { role }, memberId);
   }
   public async createAuthority(
     principal: AuthenticatedPrincipal,
@@ -46,16 +53,34 @@ export class OrganizationAdministrationService {
         "MEMBER_NOT_FOUND",
         "Member does not exist in this organization",
       );
-    await this.store.createApprovalAuthority({
+    const authority = {
       ...input,
       id: randomUUID(),
       organizationId: principal.organizationId,
       active: true,
-    });
+    };
+    await this.store.createApprovalAuthority(authority);
+    await this.event(
+      principal,
+      "approval_authority_created",
+      {
+        allocationId: input.allocationId,
+        vaultContractId: input.vaultContractId,
+      },
+      input.memberId,
+      authority.id,
+    );
   }
   public async revokeAuthority(principal: AuthenticatedPrincipal, id: string) {
     await this.requireAdmin(principal);
     await this.store.revokeApprovalAuthority(id, principal.organizationId);
+    await this.event(
+      principal,
+      "approval_authority_revoked",
+      {},
+      undefined,
+      id,
+    );
   }
   private async requireAdmin(principal: AuthenticatedPrincipal) {
     if (!(await this.store.hasRole(principal.memberId, "organization_admin")))
@@ -63,6 +88,23 @@ export class OrganizationAdministrationService {
         "ORGANIZATION_ADMIN_REQUIRED",
         "Only organization administrators can manage this organization",
       );
+  }
+  private async event(
+    principal: AuthenticatedPrincipal,
+    eventType: string,
+    payload: unknown,
+    targetMemberId?: string,
+    targetAuthorityId?: string,
+  ) {
+    await this.store.recordAdministrationEvent({
+      id: randomUUID(),
+      organizationId: principal.organizationId,
+      actorMemberId: principal.memberId,
+      eventType,
+      targetMemberId,
+      targetAuthorityId,
+      payload,
+    });
   }
 }
 export const memberRoleSchema = memberRoles;

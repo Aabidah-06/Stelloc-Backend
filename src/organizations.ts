@@ -45,6 +45,15 @@ export interface OrganizationAdministrationStore extends OrganizationStore {
   grantMemberRole(memberId: string, role: MemberRole): Promise<void>;
   createApprovalAuthority(authority: ApprovalAuthority): Promise<void>;
   revokeApprovalAuthority(id: string, organizationId: string): Promise<void>;
+  recordAdministrationEvent(input: {
+    id: string;
+    organizationId: string;
+    actorMemberId: string;
+    eventType: string;
+    targetMemberId?: string;
+    targetAuthorityId?: string;
+    payload: unknown;
+  }): Promise<void>;
 }
 
 export class OrganizationRepository implements OrganizationAdministrationStore {
@@ -102,6 +111,7 @@ export class OrganizationRepository implements OrganizationAdministrationStore {
       );
     authority.active = false;
   }
+  public async recordAdministrationEvent(): Promise<void> {}
 
   public async getMember(memberId: string): Promise<Member | undefined> {
     return this.members.get(memberId);
@@ -208,6 +218,28 @@ export class PostgresOrganizationRepository implements OrganizationAdministratio
         "APPROVAL_AUTHORITY_NOT_FOUND",
         "Approval authority does not exist",
       );
+  }
+  public async recordAdministrationEvent(input: {
+    id: string;
+    organizationId: string;
+    actorMemberId: string;
+    eventType: string;
+    targetMemberId?: string;
+    targetAuthorityId?: string;
+    payload: unknown;
+  }) {
+    await this.pool.query(
+      `INSERT INTO organization_administration_events (id, organization_id, actor_member_id, event_type, target_member_id, target_authority_id, payload) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)`,
+      [
+        input.id,
+        input.organizationId,
+        input.actorMemberId,
+        input.eventType,
+        input.targetMemberId ?? null,
+        input.targetAuthorityId ?? null,
+        JSON.stringify(input.payload),
+      ],
+    );
   }
 }
 
