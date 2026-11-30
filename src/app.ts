@@ -6,6 +6,11 @@ import {
   isApprovalAuthorizationError,
 } from "./approval-authorization.js";
 import type { AppConfig } from "./config.js";
+import {
+  VaultTransactionError,
+  VaultTransactionService,
+  type VaultTransactionRequest,
+} from "./vault-transaction-service.js";
 
 const paymentApprovalAuthorizationSchema = z.object({
   organizationId: z.string().uuid(),
@@ -15,8 +20,61 @@ const paymentApprovalAuthorizationSchema = z.object({
   approverMemberId: z.string().uuid(),
 });
 
+const positiveInteger = z.string().regex(/^\d+$/);
+const positiveAmount = z.string().regex(/^[1-9]\d*$/);
+const stellarAddress = z.string().min(1);
+const vaultTransactionSchema = z.discriminatedUnion("action", [
+  z
+    .object({
+      action: z.literal("create-allocation"),
+      sourceAccount: stellarAddress,
+      allocationId: positiveInteger,
+      owner: stellarAddress,
+      approver: stellarAddress,
+      token: stellarAddress,
+      perPaymentLimit: positiveAmount,
+      expiresAtLedger: z.number().int().min(0).max(4_294_967_295),
+      allowedRecipients: z.array(stellarAddress),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("deposit"),
+      sourceAccount: stellarAddress,
+      allocationId: positiveInteger,
+      from: stellarAddress,
+      amount: positiveAmount,
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("request-payment"),
+      sourceAccount: stellarAddress,
+      allocationId: positiveInteger,
+      recipient: stellarAddress,
+      amount: positiveAmount,
+      referenceHex: z.string().regex(/^[a-fA-F0-9]{64}$/),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("approve-payment"),
+      sourceAccount: stellarAddress,
+      paymentId: positiveInteger,
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("execute-payment"),
+      sourceAccount: stellarAddress,
+      paymentId: positiveInteger,
+    })
+    .strict(),
+]);
+
 export interface AppDependencies {
   approvalAuthorization?: ApprovalAuthorizationService;
+  vaultTransactions?: VaultTransactionService;
 }
 
 export function buildApp(
@@ -58,6 +116,45 @@ export function buildApp(
     } catch (error) {
       if (isApprovalAuthorizationError(error)) {
         return reply.status(403).send({
+          error: {
+            code: error.code,
+            message: error.message,
+            requestId: request.id,
+          },
+        });
+      }
+      throw error;
+    }
+  });
+
+  app.post("/v1/vault/transactions", async (request, reply) => {
+    const parsed = vaultTransactionSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.status(400).send({
+        error: {
+          code: "INVALID_REQUEST",
+          message: "Vault transaction input is invalid",
+          requestId: request.id,
+        },
+      });
+    }
+    if (!dependencies.vaultTransactions) {
+      return reply.status(503).send({
+        error: {
+          code: "VAULT_TRANSACTIONS_UNAVAILABLE",
+          message: "Vault transaction preparation is not configured",
+          requestId: request.id,
+        },
+      });
+    }
+
+    try {
+      return await dependencies.vaultTransactions.prepare(
+        parsed.data as VaultTransactionRequest,
+      );
+    } catch (error) {
+      if (error instanceof VaultTransactionError) {
+        return reply.status(error.statusCode).send({
           error: {
             code: error.code,
             message: error.message,

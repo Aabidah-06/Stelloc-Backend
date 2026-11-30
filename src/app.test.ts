@@ -13,6 +13,8 @@ const config: AppConfig = {
   LOG_LEVEL: "fatal",
   STELLAR_RPC_URL: "https://soroban-testnet.stellar.org",
   STELLAR_NETWORK_PASSPHRASE: "Test SDF Network ; September 2015",
+  STELLOC_VAULT_CONTRACT_ID:
+    "CDCBXLMB3SEFBLAOVKCFTLXV53A2MAUDD2WQ2SHLLN5WMAY4ARRPBPRF",
 };
 
 test("reports service health", async (t) => {
@@ -71,4 +73,23 @@ test("the API forbids a requester from authorizing their own payment", async (t)
 
   assert.equal(response.statusCode, 403);
   assert.equal(response.json().error.code, "SELF_APPROVAL_FORBIDDEN");
+});
+
+test("the API rejects private key fields in vault transaction input", async (t) => {
+  const app = buildApp(config);
+  t.after(() => app.close());
+
+  const response = await app.inject({
+    method: "POST",
+    url: "/v1/vault/transactions",
+    payload: {
+      action: "approve-payment",
+      sourceAccount: "GB6EJKARUFK3MOVF76LFGPM26TZVH5T5AAXK6Q2PHTZADLHRCB74D5HJ",
+      paymentId: "1",
+      secretKey: "SENSITIVE_KEY_MUST_NEVER_BE_ACCEPTED",
+    },
+  });
+
+  assert.equal(response.statusCode, 400);
+  assert.equal(response.json().error.code, "INVALID_REQUEST");
 });

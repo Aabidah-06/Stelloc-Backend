@@ -4,6 +4,7 @@ import { ApprovalAuthorizationService } from "./approval-authorization.js";
 import { buildApp } from "./app.js";
 import { ConfigurationError, readConfig } from "./config.js";
 import { OrganizationRepository } from "./organizations.js";
+import { VaultTransactionService } from "./vault-transaction-service.js";
 
 async function start(): Promise<void> {
   try {
@@ -12,6 +13,7 @@ async function start(): Promise<void> {
       approvalAuthorization: new ApprovalAuthorizationService(
         new OrganizationRepository(),
       ),
+      vaultTransactions: new VaultTransactionService(config),
     });
     await app.listen({ host: config.HOST, port: config.PORT });
   } catch (error) {

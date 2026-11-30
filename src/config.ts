@@ -11,6 +11,9 @@ const environmentSchema = z.object({
     .default("info"),
   STELLAR_RPC_URL: z.string().url(),
   STELLAR_NETWORK_PASSPHRASE: z.string().min(1),
+  STELLOC_VAULT_CONTRACT_ID: z
+    .string()
+    .regex(/^C[A-Z2-7]{55}$/, "must be a Stellar contract ID"),
 });
 
 export type AppConfig = z.infer<typeof environmentSchema>;

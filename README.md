@@ -14,9 +14,10 @@ or payment restrictions: those are enforced by `Stelloc-Contracts` on Soroban.
 
 ## Contract integration boundary
 
-The backend reads contract state and submits transactions on the user's behalf
-only after the required wallet signatures are supplied. It never holds treasury
-keys and must not mirror or override policy decisions.
+The backend prepares unsigned transactions for a connected wallet to sign. It
+never accepts or holds treasury private keys, never signs, and never submits a
+transaction on the user's behalf. It must not mirror or override policy
+decisions.
 
 The first supported contract actions are:
 
@@ -43,6 +44,12 @@ The server validates `.env` at startup. `STELLAR_RPC_URL` and
 `STELLAR_NETWORK_PASSPHRASE` are required; startup fails with a structured
 error if they are missing or invalid. Visit `http://127.0.0.1:3000/health` to
 confirm it is running.
+
+`STELLOC_VAULT_CONTRACT_ID` is also required and defaults in `.env.example` to
+the deployed Testnet vault. `POST /v1/vault/transactions` validates one of the
+five supported actions and returns simulated, unsigned transaction XDR for the
+user's wallet to sign. Request bodies are strict: secret-key fields are
+rejected rather than stored or ignored.
 
 ## Quality commands
 
