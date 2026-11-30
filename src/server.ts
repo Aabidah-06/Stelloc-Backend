@@ -11,6 +11,7 @@ import {
   PostgresOrganizationRepository,
 } from "./organizations.js";
 import { OrganizationAdministrationService } from "./organization-administration.js";
+import { verifyMigrations } from "./migrations.js";
 import { VaultTransactionService } from "./vault-transaction-service.js";
 import {
   InMemoryVaultAuditStore,
@@ -29,6 +30,8 @@ async function start(): Promise<void> {
     const databasePool = config.DATABASE_URL
       ? new Pool({ connectionString: config.DATABASE_URL })
       : undefined;
+    if (databasePool && config.NODE_ENV === "production")
+      await verifyMigrations(databasePool);
     const auditStore = databasePool
       ? new PostgresVaultAuditStore(databasePool)
       : new InMemoryVaultAuditStore();

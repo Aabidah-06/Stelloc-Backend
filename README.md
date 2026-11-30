@@ -86,6 +86,16 @@ approval authorities from migration `001_organizations_roles.sql`. With
 therefore survive backend restarts; the in-memory organisation repository is
 development-only.
 
+## Database migrations
+
+Run `npm run migrate` with `DATABASE_URL` set to apply the versioned SQL files
+in `db/migrations`. The runner records each filename in `schema_migrations` and
+is safe to re-run. Production startup verifies every repository migration is
+already applied; deploy migrations before starting a new production instance.
+Use expand/contract changes: deploy compatible schema additions first, deploy
+application code next, and remove old columns only in a later release after a
+backup/restore rehearsal.
+
 ## Quality commands
 
 ```sh
