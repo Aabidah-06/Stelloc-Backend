@@ -127,6 +127,10 @@ For the mandatory real-wallet Testnet release journey, use the
 the completed evidence template to the release ticket. The API never receives
 wallet secret keys; wallets sign their own XDR.
 
+Production must set `STELLOC_ALLOWED_ORIGINS` to exact comma-separated frontend
+origins. Other browser origins are rejected; protected API calls are also
+limited to 120 requests per client IP each minute by default.
+
 ## Organisation roles and approval authority
 
 The database schema begins in
