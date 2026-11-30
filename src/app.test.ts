@@ -6,6 +6,7 @@ import { AccessControl } from "./access-control.js";
 import { ApprovalAuthorizationService } from "./approval-authorization.js";
 import type { AppConfig } from "./config.js";
 import { OrganizationRepository } from "./organizations.js";
+import { OrganizationAdministrationService } from "./organization-administration.js";
 import { InMemoryVaultAuditStore } from "./vault-audit.js";
 
 const config: AppConfig = {
@@ -68,6 +69,47 @@ test("requires a tenant-scoped bearer token for protected routes", async (t) => 
   });
   assert.equal(anonymous.statusCode, 401);
   assert.equal(crossTenant.statusCode, 403);
+});
+
+test("only an organization administrator can add a tenant member", async (t) => {
+  const organizationId = "9a86f1b9-71b8-4e1f-b50d-3fd2d7310c54";
+  const adminId = "5e84b3b3-7345-49d2-bd65-4712e0f165aa";
+  const repository = new OrganizationRepository();
+  repository.addOrganization({ id: organizationId, name: "Example" });
+  repository.addMember({
+    id: adminId,
+    organizationId,
+    stellarAddress: "GADMIN",
+    displayName: "Admin",
+  });
+  repository.grantRole(adminId, "organization_admin");
+  const secured = {
+    ...config,
+    STELLOC_ACCESS_TOKENS: JSON.stringify([
+      { token: "admin-token", organizationId, memberId: adminId },
+    ]),
+  };
+  const app = buildApp(secured, {
+    accessControl: new AccessControl(secured),
+    organizationAdministration: new OrganizationAdministrationService(
+      repository,
+    ),
+  });
+  t.after(() => app.close());
+  const response = await app.inject({
+    method: "POST",
+    url: "/v1/organization/members",
+    headers: {
+      authorization: "Bearer admin-token",
+      "x-stelloc-organization-id": organizationId,
+    },
+    payload: {
+      id: "ad3e26cf-e70b-4ec3-8c21-c863f9c26f58",
+      stellarAddress: "GAPPROVER",
+      displayName: "Approver",
+    },
+  });
+  assert.equal(response.statusCode, 201);
 });
 
 test("the API forbids a requester from authorizing their own payment", async (t) => {
