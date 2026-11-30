@@ -52,6 +52,12 @@ must send `Authorization: Bearer <token>` and a matching
 `X-Stelloc-Organization-Id`; health remains public. Never place these tokens
 in frontend code or the repository.
 
+Production requires an explicit Stellar Mainnet passphrase and a non-Testnet
+RPC endpoint. It fails closed if either is Testnet-configured. Local `.env`
+defaults intentionally remain Testnet-only for safe development. See
+[`docs/production-secrets.md`](docs/production-secrets.md) for the managed
+secret contract, log-redaction policy and rotation procedure.
+
 `STELLOC_VAULT_CONTRACT_ID` is also required and defaults in `.env.example` to
 the deployed Testnet vault. `POST /v1/vault/transactions` validates one of the
 five supported actions and returns simulated, unsigned transaction XDR for the

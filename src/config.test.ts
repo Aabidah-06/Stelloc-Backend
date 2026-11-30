@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { ConfigurationError, readConfig } from "./config.js";
+import {
+  ConfigurationError,
+  readConfig,
+  STELLAR_MAINNET_PASSPHRASE,
+} from "./config.js";
 
 const validEnvironment = {
   STELLAR_RPC_URL: "https://soroban-testnet.stellar.org",
@@ -32,4 +36,36 @@ test("reports missing Stellar configuration", () => {
       return true;
     },
   );
+});
+
+test("rejects Testnet configuration in production", () => {
+  assert.throws(
+    () =>
+      readConfig({
+        ...validEnvironment,
+        NODE_ENV: "production",
+        DATABASE_URL: "postgresql://user:password@db.example/stelloc",
+        STELLOC_ACCESS_TOKENS:
+          '[{"token":"not-a-real-secret","organizationId":"org","memberId":"member"}]',
+      }),
+    (error: unknown) => {
+      assert.ok(error instanceof ConfigurationError);
+      assert.match(error.issues.join("\n"), /Mainnet passphrase/);
+      assert.match(error.issues.join("\n"), /Testnet RPC/);
+      return true;
+    },
+  );
+});
+
+test("accepts explicit Mainnet production configuration", () => {
+  const config = readConfig({
+    ...validEnvironment,
+    NODE_ENV: "production",
+    STELLAR_RPC_URL: "https://soroban-rpc.mainnet.example",
+    STELLAR_NETWORK_PASSPHRASE: STELLAR_MAINNET_PASSPHRASE,
+    DATABASE_URL: "postgresql://user:password@db.example/stelloc",
+    STELLOC_ACCESS_TOKENS:
+      '[{"token":"not-a-real-secret","organizationId":"org","memberId":"member"}]',
+  });
+  assert.equal(config.NODE_ENV, "production");
 });

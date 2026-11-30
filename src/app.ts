@@ -121,7 +121,24 @@ export function buildApp(
   config: AppConfig,
   dependencies: AppDependencies = {},
 ): FastifyInstance {
-  const app = Fastify({ logger: { level: config.LOG_LEVEL } });
+  const app = Fastify({
+    logger: {
+      level: config.LOG_LEVEL,
+      redact: {
+        paths: [
+          "req.headers.authorization",
+          "req.headers.x-stelloc-organization-id",
+          "req.headers.idempotency-key",
+          "req.body.signedTransactionXdr",
+          "req.body.token",
+          "req.body.secret",
+          "req.body.secretKey",
+          "req.body.privateKey",
+        ],
+        remove: true,
+      },
+    },
+  });
   const accessControl = dependencies.accessControl;
   if (accessControl)
     app.addHook("onRequest", async (request, reply) => {

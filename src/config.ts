@@ -1,5 +1,9 @@
 import { z } from "zod";
 
+export const STELLAR_MAINNET_PASSPHRASE =
+  "Public Global Stellar Network ; September 2015";
+export const STELLAR_TESTNET_PASSPHRASE = "Test SDF Network ; September 2015";
+
 const environmentSchema = z.object({
   NODE_ENV: z
     .enum(["development", "test", "production"])
@@ -45,6 +49,22 @@ export function readConfig(
       throw new ConfigurationError([
         "STELLOC_ACCESS_TOKENS: is required in production for authenticated API access",
       ]);
+    if (parsed.data.NODE_ENV === "production") {
+      const rpcUrl = new URL(parsed.data.STELLAR_RPC_URL);
+      const usesTestnetRpc = `${rpcUrl.hostname}${rpcUrl.pathname}`
+        .toLowerCase()
+        .includes("testnet");
+      const issues: string[] = [];
+      if (parsed.data.STELLAR_NETWORK_PASSPHRASE !== STELLAR_MAINNET_PASSPHRASE)
+        issues.push(
+          "STELLAR_NETWORK_PASSPHRASE: production requires the Stellar Mainnet passphrase",
+        );
+      if (usesTestnetRpc)
+        issues.push(
+          "STELLAR_RPC_URL: production must not use a Testnet RPC endpoint",
+        );
+      if (issues.length > 0) throw new ConfigurationError(issues);
+    }
     return parsed.data;
   }
 
