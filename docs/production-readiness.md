@@ -32,6 +32,9 @@ release ticket. A passing build does not override this gate.
 Use the [legal, custody and treasury sign-off pack](legal-treasury-signoff.md)
 to collect the non-technical approvals required for this gate.
 
+Use the [Mainnet go/no-go release record](mainnet-go-no-go-template.md) to
+assemble all evidence and record the final funding decision.
+
 ## Incident minimums
 
 - Stop new transaction preparation when transaction integrity is uncertain.
