@@ -161,15 +161,13 @@ export function buildApp(
       );
     } catch (error) {
       if (error instanceof AccessControlError) {
-        reply
-          .status(401)
-          .send({
-            error: {
-              code: error.code,
-              message: error.message,
-              requestId: request.id,
-            },
-          });
+        reply.status(401).send({
+          error: {
+            code: error.code,
+            message: error.message,
+            requestId: request.id,
+          },
+        });
         return undefined;
       }
       throw error;
@@ -180,15 +178,13 @@ export function buildApp(
     const principal = await admin(request, reply);
     if (!principal) return;
     if (!input.success)
-      return reply
-        .status(400)
-        .send({
-          error: {
-            code: "INVALID_REQUEST",
-            message: "Member input is invalid",
-            requestId: request.id,
-          },
-        });
+      return reply.status(400).send({
+        error: {
+          code: "INVALID_REQUEST",
+          message: "Member input is invalid",
+          requestId: request.id,
+        },
+      });
     try {
       await dependencies.organizationAdministration!.addMember(
         principal,
@@ -204,15 +200,13 @@ export function buildApp(
     const principal = await admin(request, reply);
     if (!principal) return;
     if (!input.success)
-      return reply
-        .status(400)
-        .send({
-          error: {
-            code: "INVALID_REQUEST",
-            message: "Role input is invalid",
-            requestId: request.id,
-          },
-        });
+      return reply.status(400).send({
+        error: {
+          code: "INVALID_REQUEST",
+          message: "Role input is invalid",
+          requestId: request.id,
+        },
+      });
     try {
       await dependencies.organizationAdministration!.grantRole(
         principal,
@@ -229,15 +223,13 @@ export function buildApp(
     const principal = await admin(request, reply);
     if (!principal) return;
     if (!input.success)
-      return reply
-        .status(400)
-        .send({
-          error: {
-            code: "INVALID_REQUEST",
-            message: "Approval authority input is invalid",
-            requestId: request.id,
-          },
-        });
+      return reply.status(400).send({
+        error: {
+          code: "INVALID_REQUEST",
+          message: "Approval authority input is invalid",
+          requestId: request.id,
+        },
+      });
     try {
       await dependencies.organizationAdministration!.createAuthority(
         principal,
@@ -255,15 +247,13 @@ export function buildApp(
       const principal = await admin(request, reply);
       if (!principal) return;
       if (!id.success)
-        return reply
-          .status(400)
-          .send({
-            error: {
-              code: "INVALID_REQUEST",
-              message: "Authority ID is invalid",
-              requestId: request.id,
-            },
-          });
+        return reply.status(400).send({
+          error: {
+            code: "INVALID_REQUEST",
+            message: "Authority ID is invalid",
+            requestId: request.id,
+          },
+        });
       try {
         await dependencies.organizationAdministration!.revokeAuthority(
           principal,
