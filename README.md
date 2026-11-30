@@ -57,6 +57,19 @@ npm run check
 GitHub Actions runs the combined checks and build for pull requests and pushes
 to `main`.
 
+## Organisation roles and approval authority
+
+The database schema begins in
+[`db/migrations/001_organizations_roles.sql`](db/migrations/001_organizations_roles.sql).
+It models organisations, members, the five Stelloc roles, and active approval
+authority scoped to one vault contract and allocation. Apply it with your
+PostgreSQL migration runner before connecting the persistence adapter.
+
+The API's `POST /v1/payment-approvals/authorize` guard requires a requester
+role, a distinct approver role, and active allocation-specific authority. It
+rejects self-approval before a wallet-signed Soroban transaction is prepared;
+the deployed vault still independently enforces its own approver rule.
+
 ## Planned stack
 
 TypeScript, Node.js, PostgreSQL, and Stellar RPC. The API foundation is in
