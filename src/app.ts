@@ -11,6 +11,7 @@ import {
   VaultTransactionService,
   type VaultTransactionRequest,
 } from "./vault-transaction-service.js";
+import { VaultAuditIndexer, type VaultAuditStore } from "./vault-audit.js";
 
 const paymentApprovalAuthorizationSchema = z.object({
   organizationId: z.string().uuid(),
@@ -75,6 +76,8 @@ const vaultTransactionSchema = z.discriminatedUnion("action", [
 export interface AppDependencies {
   approvalAuthorization?: ApprovalAuthorizationService;
   vaultTransactions?: VaultTransactionService;
+  vaultAuditIndexer?: VaultAuditIndexer;
+  vaultAuditStore?: VaultAuditStore;
 }
 
 export function buildApp(
@@ -164,6 +167,89 @@ export function buildApp(
       }
       throw error;
     }
+  });
+
+  app.post("/v1/audit/index", async (request, reply) => {
+    if (!dependencies.vaultAuditIndexer) {
+      return reply.status(503).send({
+        error: {
+          code: "AUDIT_INDEXER_UNAVAILABLE",
+          message: "Audit event indexing is not configured",
+          requestId: request.id,
+        },
+      });
+    }
+    try {
+      return await dependencies.vaultAuditIndexer.sync();
+    } catch {
+      return reply.status(502).send({
+        error: {
+          code: "STELLAR_RPC_UNAVAILABLE",
+          message: "Stellar RPC could not provide vault events",
+          requestId: request.id,
+        },
+      });
+    }
+  });
+
+  app.get("/v1/audit/allocations/:allocationId", async (request, reply) => {
+    const allocationId = z
+      .object({ allocationId: z.string().regex(/^\d+$/) })
+      .safeParse(request.params);
+    if (!allocationId.success) {
+      return reply.status(400).send({
+        error: {
+          code: "INVALID_REQUEST",
+          message: "allocationId must be an integer",
+          requestId: request.id,
+        },
+      });
+    }
+    if (!dependencies.vaultAuditStore) {
+      return reply.status(503).send({
+        error: {
+          code: "AUDIT_STORE_UNAVAILABLE",
+          message: "Audit storage is not configured",
+          requestId: request.id,
+        },
+      });
+    }
+    return {
+      events: await dependencies.vaultAuditStore.listAllocation(
+        config.STELLOC_VAULT_CONTRACT_ID,
+        allocationId.data.allocationId,
+      ),
+    };
+  });
+
+  app.get("/v1/audit/payments/:paymentId", async (request, reply) => {
+    const paymentId = z
+      .object({ paymentId: z.string().regex(/^\d+$/) })
+      .safeParse(request.params);
+    if (!paymentId.success) {
+      return reply.status(400).send({
+        error: {
+          code: "INVALID_REQUEST",
+          message: "paymentId must be an integer",
+          requestId: request.id,
+        },
+      });
+    }
+    if (!dependencies.vaultAuditStore) {
+      return reply.status(503).send({
+        error: {
+          code: "AUDIT_STORE_UNAVAILABLE",
+          message: "Audit storage is not configured",
+          requestId: request.id,
+        },
+      });
+    }
+    return {
+      events: await dependencies.vaultAuditStore.listPayment(
+        config.STELLOC_VAULT_CONTRACT_ID,
+        paymentId.data.paymentId,
+      ),
+    };
   });
 
   app.setNotFoundHandler((request, reply) =>

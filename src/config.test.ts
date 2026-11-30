@@ -16,6 +16,7 @@ test("reads a valid configuration and applies safe local defaults", () => {
     HOST: "127.0.0.1",
     PORT: 3000,
     LOG_LEVEL: "info",
+    STELLOC_EVENT_START_LEDGER: 1,
     ...validEnvironment,
   });
 });

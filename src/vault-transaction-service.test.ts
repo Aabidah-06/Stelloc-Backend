@@ -22,6 +22,7 @@ const config: AppConfig = {
   STELLAR_NETWORK_PASSPHRASE: "Test SDF Network ; September 2015",
   STELLOC_VAULT_CONTRACT_ID:
     "CDCBXLMB3SEFBLAOVKCFTLXV53A2MAUDD2WQ2SHLLN5WMAY4ARRPBPRF",
+  STELLOC_EVENT_START_LEDGER: 1,
 };
 
 const requests: VaultTransactionRequest[] = [

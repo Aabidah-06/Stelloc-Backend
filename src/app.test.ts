@@ -5,6 +5,7 @@ import { buildApp } from "./app.js";
 import { ApprovalAuthorizationService } from "./approval-authorization.js";
 import type { AppConfig } from "./config.js";
 import { OrganizationRepository } from "./organizations.js";
+import { InMemoryVaultAuditStore } from "./vault-audit.js";
 
 const config: AppConfig = {
   NODE_ENV: "test",
@@ -15,6 +16,7 @@ const config: AppConfig = {
   STELLAR_NETWORK_PASSPHRASE: "Test SDF Network ; September 2015",
   STELLOC_VAULT_CONTRACT_ID:
     "CDCBXLMB3SEFBLAOVKCFTLXV53A2MAUDD2WQ2SHLLN5WMAY4ARRPBPRF",
+  STELLOC_EVENT_START_LEDGER: 1,
 };
 
 test("reports service health", async (t) => {
@@ -92,4 +94,37 @@ test("the API rejects private key fields in vault transaction input", async (t) 
 
   assert.equal(response.statusCode, 400);
   assert.equal(response.json().error.code, "INVALID_REQUEST");
+});
+
+test("the API exposes allocation and payment audit histories", async (t) => {
+  const store = new InMemoryVaultAuditStore();
+  await store.savePage(config.STELLOC_VAULT_CONTRACT_ID, "cursor", [
+    {
+      eventId: "event-1",
+      vaultContractId: config.STELLOC_VAULT_CONTRACT_ID,
+      transactionHash: "a".repeat(64),
+      ledger: 42,
+      ledgerClosedAt: "2026-11-30T00:00:00Z",
+      eventType: "PaymentRequested",
+      allocationId: "3",
+      paymentId: "9",
+      payload: { amount: "100" },
+    },
+  ]);
+  const app = buildApp(config, { vaultAuditStore: store });
+  t.after(() => app.close());
+
+  const allocation = await app.inject({
+    method: "GET",
+    url: "/v1/audit/allocations/3",
+  });
+  const payment = await app.inject({
+    method: "GET",
+    url: "/v1/audit/payments/9",
+  });
+
+  assert.equal(allocation.statusCode, 200);
+  assert.equal(allocation.json().events[0].eventId, "event-1");
+  assert.equal(payment.statusCode, 200);
+  assert.equal(payment.json().events[0].eventType, "PaymentRequested");
 });

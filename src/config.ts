@@ -14,6 +14,8 @@ const environmentSchema = z.object({
   STELLOC_VAULT_CONTRACT_ID: z
     .string()
     .regex(/^C[A-Z2-7]{55}$/, "must be a Stellar contract ID"),
+  STELLOC_EVENT_START_LEDGER: z.coerce.number().int().min(1).default(1),
+  DATABASE_URL: z.string().url().optional(),
 });
 
 export type AppConfig = z.infer<typeof environmentSchema>;
@@ -29,7 +31,14 @@ export function readConfig(
   environment: NodeJS.ProcessEnv = process.env,
 ): AppConfig {
   const parsed = environmentSchema.safeParse(environment);
-  if (parsed.success) return parsed.data;
+  if (parsed.success) {
+    if (parsed.data.NODE_ENV === "production" && !parsed.data.DATABASE_URL) {
+      throw new ConfigurationError([
+        "DATABASE_URL: is required in production for durable audit records",
+      ]);
+    }
+    return parsed.data;
+  }
 
   throw new ConfigurationError(
     parsed.error.issues.map(

@@ -51,6 +51,19 @@ five supported actions and returns simulated, unsigned transaction XDR for the
 user's wallet to sign. Request bodies are strict: secret-key fields are
 rejected rather than stored or ignored.
 
+## Vault audit index
+
+`POST /v1/audit/index` reads one cursor-paginated page of contract events from
+Stellar RPC. Event IDs are idempotency keys and the next RPC cursor is saved
+with the page, so a persistent store can safely resume after interruption.
+`GET /v1/audit/allocations/:allocationId` and
+`GET /v1/audit/payments/:paymentId` return the matching event histories.
+
+Apply [`db/migrations/002_vault_audit_events.sql`](db/migrations/002_vault_audit_events.sql)
+with the PostgreSQL migration runner before production and set `DATABASE_URL`.
+The production configuration refuses to start without it. Development without
+`DATABASE_URL` uses an in-memory store for fast local testing only.
+
 ## Quality commands
 
 ```sh

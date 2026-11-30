@@ -1,20 +1,36 @@
 import "dotenv/config";
 
+import { Pool } from "pg";
+
 import { ApprovalAuthorizationService } from "./approval-authorization.js";
 import { buildApp } from "./app.js";
 import { ConfigurationError, readConfig } from "./config.js";
 import { OrganizationRepository } from "./organizations.js";
 import { VaultTransactionService } from "./vault-transaction-service.js";
+import {
+  InMemoryVaultAuditStore,
+  PostgresVaultAuditStore,
+  VaultAuditIndexer,
+} from "./vault-audit.js";
 
 async function start(): Promise<void> {
   try {
     const config = readConfig();
+    const databasePool = config.DATABASE_URL
+      ? new Pool({ connectionString: config.DATABASE_URL })
+      : undefined;
+    const auditStore = databasePool
+      ? new PostgresVaultAuditStore(databasePool)
+      : new InMemoryVaultAuditStore();
     const app = buildApp(config, {
       approvalAuthorization: new ApprovalAuthorizationService(
         new OrganizationRepository(),
       ),
       vaultTransactions: new VaultTransactionService(config),
+      vaultAuditIndexer: new VaultAuditIndexer(config, auditStore),
+      vaultAuditStore: auditStore,
     });
+    if (databasePool) app.addHook("onClose", () => databasePool.end());
     await app.listen({ host: config.HOST, port: config.PORT });
   } catch (error) {
     if (error instanceof ConfigurationError) {
