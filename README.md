@@ -46,6 +46,12 @@ The server validates `.env` at startup. `STELLAR_RPC_URL` and
 error if they are missing or invalid. Visit `http://127.0.0.1:3000/health` to
 confirm it is running.
 
+Production also requires `STELLOC_ACCESS_TOKENS`: a managed-secret JSON array
+of `{ "token", "organizationId", "memberId" }` entries. Every `/v1` request
+must send `Authorization: Bearer <token>` and a matching
+`X-Stelloc-Organization-Id`; health remains public. Never place these tokens
+in frontend code or the repository.
+
 `STELLOC_VAULT_CONTRACT_ID` is also required and defaults in `.env.example` to
 the deployed Testnet vault. `POST /v1/vault/transactions` validates one of the
 five supported actions and returns simulated, unsigned transaction XDR for the

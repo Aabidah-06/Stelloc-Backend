@@ -1,5 +1,6 @@
 import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
 import { z } from "zod";
+import { AccessControl, AccessControlError } from "./access-control.js";
 
 import {
   ApprovalAuthorizationService,
@@ -88,6 +89,7 @@ export interface AppDependencies {
   walletTransactionSubmission?: WalletTransactionSubmissionService;
   vaultAuditIndexer?: VaultAuditIndexer;
   vaultAuditStore?: VaultAuditStore;
+  accessControl?: AccessControl;
 }
 
 export function buildApp(
@@ -95,6 +97,29 @@ export function buildApp(
   dependencies: AppDependencies = {},
 ): FastifyInstance {
   const app = Fastify({ logger: { level: config.LOG_LEVEL } });
+  const accessControl = dependencies.accessControl;
+  if (accessControl)
+    app.addHook("onRequest", async (request, reply) => {
+      if (!request.url.startsWith("/v1/")) return;
+      try {
+        accessControl.authenticate(
+          request.headers.authorization,
+          request.headers["x-stelloc-organization-id"] as string | undefined,
+        );
+      } catch (error) {
+        if (error instanceof AccessControlError)
+          return reply
+            .status(error.code === "TENANT_SCOPE_FORBIDDEN" ? 403 : 401)
+            .send({
+              error: {
+                code: error.code,
+                message: error.message,
+                requestId: request.id,
+              },
+            });
+        throw error;
+      }
+    });
 
   app.get("/health", async () => ({
     status: "ok",

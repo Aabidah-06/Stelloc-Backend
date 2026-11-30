@@ -3,6 +3,7 @@ import "dotenv/config";
 import { Pool } from "pg";
 
 import { ApprovalAuthorizationService } from "./approval-authorization.js";
+import { AccessControl } from "./access-control.js";
 import { buildApp } from "./app.js";
 import { ConfigurationError, readConfig } from "./config.js";
 import {
@@ -34,6 +35,9 @@ async function start(): Promise<void> {
       ? new PostgresWalletTransactionSubmissionStore(databasePool)
       : new InMemoryWalletTransactionSubmissionStore();
     const app = buildApp(config, {
+      accessControl: config.STELLOC_ACCESS_TOKENS
+        ? new AccessControl(config)
+        : undefined,
       approvalAuthorization: new ApprovalAuthorizationService(
         databasePool
           ? new PostgresOrganizationRepository(databasePool)

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { buildApp } from "./app.js";
+import { AccessControl } from "./access-control.js";
 import { ApprovalAuthorizationService } from "./approval-authorization.js";
 import type { AppConfig } from "./config.js";
 import { OrganizationRepository } from "./organizations.js";
@@ -38,6 +39,35 @@ test("returns a structured error for an unknown route", async (t) => {
   assert.equal(response.statusCode, 404);
   assert.equal(response.json().error.code, "NOT_FOUND");
   assert.equal(typeof response.json().error.requestId, "string");
+});
+
+test("requires a tenant-scoped bearer token for protected routes", async (t) => {
+  const secured = {
+    ...config,
+    STELLOC_ACCESS_TOKENS: JSON.stringify([
+      {
+        token: "test-token",
+        organizationId: "9a86f1b9-71b8-4e1f-b50d-3fd2d7310c54",
+        memberId: "5e84b3b3-7345-49d2-bd65-4712e0f165aa",
+      },
+    ]),
+  };
+  const app = buildApp(secured, { accessControl: new AccessControl(secured) });
+  t.after(() => app.close());
+  const anonymous = await app.inject({
+    method: "POST",
+    url: "/v1/audit/index",
+  });
+  const crossTenant = await app.inject({
+    method: "POST",
+    url: "/v1/audit/index",
+    headers: {
+      authorization: "Bearer test-token",
+      "x-stelloc-organization-id": "bd6de650-1a1f-4bfe-9d38-91d3a4767de3",
+    },
+  });
+  assert.equal(anonymous.statusCode, 401);
+  assert.equal(crossTenant.statusCode, 403);
 });
 
 test("the API forbids a requester from authorizing their own payment", async (t) => {
