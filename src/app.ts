@@ -169,6 +169,16 @@ export function buildApp(
       reply
         .header("Access-Control-Allow-Origin", origin)
         .header("Vary", "Origin");
+    if (request.method === "OPTIONS" && request.url.startsWith("/v1/"))
+      return reply
+        .status(204)
+        .header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        .header(
+          "Access-Control-Allow-Headers",
+          "Authorization, Content-Type, Idempotency-Key, X-Stelloc-Organization-Id",
+        )
+        .header("Access-Control-Max-Age", "600")
+        .send();
     if (!request.url.startsWith("/v1/")) return;
     const now = Date.now();
     const current = rateWindows.get(request.ip);
