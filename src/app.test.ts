@@ -49,6 +49,25 @@ test("rejects untrusted browser origins and rate limits protected API calls", as
   assert.equal(forbidden.statusCode, 403);
   assert.equal(forbidden.json().error.code, "ORIGIN_FORBIDDEN");
 
+  const preflight = await app.inject({
+    method: "OPTIONS",
+    url: "/v1/vault/transactions",
+    headers: {
+      origin: "https://app.stelloc.example",
+      "access-control-request-method": "POST",
+      "access-control-request-headers": "authorization,content-type",
+    },
+  });
+  assert.equal(preflight.statusCode, 204);
+  assert.equal(
+    preflight.headers["access-control-allow-origin"],
+    "https://app.stelloc.example",
+  );
+  assert.equal(
+    preflight.headers["access-control-allow-methods"],
+    "GET, POST, OPTIONS",
+  );
+
   const first = await app.inject({ method: "POST", url: "/v1/audit/index" });
   const second = await app.inject({ method: "POST", url: "/v1/audit/index" });
   assert.equal(first.statusCode, 503);
