@@ -4,6 +4,61 @@ Application API and event indexer for Stelloc, a purpose-bound treasury system
 on Stellar. The backend is deliberately _not_ an authority over fund balances
 or payment restrictions: those are enforced by `Stelloc-Contracts` on Soroban.
 
+
+## About Stelloc
+
+Stelloc is a purpose-bound treasury system built on Stellar and Soroban for organisations managing grants, departmental budgets, payroll and other earmarked funds.
+
+**Problem:** Conventional treasury balances do not enforce what money may be spent on, who may receive it or who must approve a payment. Organisations often rely on manual checks and fragmented audit records.
+
+**Solution:** Stelloc associates funds with explicit allocation policies and enforces payment restrictions in a Soroban vault. Independent approval, recipient allowlists, spending limits and expiry rules make spending verifiable rather than dependent solely on an application administrator.
+
+### Why Stellar?
+
+Stellar provides the settlement network, token infrastructure and public transaction records; Soroban supplies programmable enforcement. Stelloc demonstrates how these capabilities can support accountable grant disbursement and organisational treasury workflows. Its separated architecture also gives ecosystem contributors reusable integration examples.
+
+## Architecture and repositories
+
+| Repository | Responsibility |
+| --- | --- |
+| [Stelloc-Frontend](https://github.com/Stellocation/Stelloc-Frontend) | Dashboard, user interaction and wallet signing |
+| [Stelloc-Backend](https://github.com/Stellocation/Stelloc-Backend) | Organisation metadata, unsigned transaction preparation, relay and event indexing |
+| [Stelloc-Contracts](https://github.com/Stellocation/Stelloc-Contracts) | On-chain allocation policy, balances, approval and settlement |
+
+The dashboard requests unsigned transaction XDR from the API; the wallet signs it and the API can relay the signed envelope to Stellar RPC. The Soroban vault enforces policy and emits events, which the backend indexes for audit views. Off-chain records do not override on-chain balances or permissions.
+
+## Project status and evidence
+
+Development and evaluation are Testnet-first. The contracts repository records an initial deployment and a subsequent isolated rehearsal on December 6, 2026. The latter verified a zero-balance allocation and matching event without moving tokens. See the [public deployment record](https://github.com/Stellocation/Stelloc-Contracts/blob/main/docs/deployments/testnet.md). Mainnet remains blocked pending independent security review and operational sign-offs; the rehearsal is not evidence of production readiness.
+
+## API reference at a glance
+
+| Method | Route | Purpose |
+| --- | --- | --- |
+| GET | /health | Service health |
+| GET | /metrics | Operational metrics |
+| POST | /v1/organization/members | Member administration |
+| POST | /v1/organization/roles | Role administration |
+| POST | /v1/organization/approval-authorities | Allocation approval authority |
+| POST | /v1/payment-approvals/authorize | Approval guard |
+| POST | /v1/vault/transactions | Prepare unsigned XDR |
+| POST | /v1/vault/transactions/submit | Relay signed XDR |
+| GET | /v1/vault/transactions/:transactionHash/status | Refresh submission status |
+| POST | /v1/audit/index | Index event page |
+| GET | /v1/audit/allocations/:allocationId | Allocation history |
+| GET | /v1/audit/payments/:paymentId | Payment history |
+
+See [src/app.ts](src/app.ts) for route schemas and [src/](src/) for service implementations.
+
+## Repository structure and configuration
+
+- `src/`: Fastify API, configuration, access control, transaction services, indexing and tests.
+- `db/migrations/`: versioned PostgreSQL schema.
+- `scripts/`: operational utilities.
+- `docs/`: deployment, security and release procedures.
+
+Clone with `git clone https://github.com/Stellocation/Stelloc-Backend.git` and enter the directory. On Unix use `cp .env.example .env`; on Windows use the copy command below. Configure RPC URL, network passphrase, vault contract ID and optional database URL using [.env.example](.env.example). For a production build use `npm run build` and `npm start` only after satisfying the readiness gate and applying migrations.
+
 ## Responsibilities
 
 - Organisation, member, role, and recipient-directory management.
@@ -150,8 +205,16 @@ role, a distinct approver role, and active allocation-specific authority. It
 rejects self-approval before a wallet-signed Soroban transaction is prepared;
 the deployed vault still independently enforces its own approver rule.
 
-## Planned stack
+## Technology stack
 
-TypeScript, Node.js, PostgreSQL, and Stellar RPC. The API foundation is in
-place; later issues add organization data, wallet-signed transaction
-preparation, and event indexing.
+TypeScript, Node.js, Fastify, PostgreSQL, Zod and Stellar JavaScript SDK.
+
+## Contributing
+
+Contributions are welcome. Choose an issue in this repository, discuss scope with maintainers, fork the repository and create a focused branch. Run the quality commands above before opening a pull request. Include a summary, test evidence and any integration or configuration impact. Never commit secrets, wallet keys or production credentials. Report suspected vulnerabilities privately to the maintainers rather than publishing exploit details.
+
+## License
+
+See [LICENSE](LICENSE) for the repository's Apache 2.0 license.
+
+Maintained by [Stellocation](https://github.com/Stellocation).
