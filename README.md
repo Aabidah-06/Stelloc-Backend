@@ -70,6 +70,7 @@ Development and evaluation are Testnet-first. The contracts repository records a
 | ------ | ---------------------------------------------- | ----------------------------- |
 | GET    | /health                                        | Service health                |
 | GET    | /policy                                        | Public release-policy scope   |
+| GET    | /release                                       | Public Mainnet decision       |
 | GET    | /metrics                                       | Operational metrics           |
 | POST   | /v1/organization/members                       | Member administration         |
 | POST   | /v1/organization/roles                         | Role administration           |
@@ -155,6 +156,13 @@ asset, retention, disclosure and accountable sign-off evidence. Startup fails
 closed when it is missing or incomplete. `GET /policy` exposes the safe public
 scope without signatory details, and allocation preparation rejects tokens not
 listed by the policy.
+
+The final `STELLOC_MAINNET_RELEASE_JSON` is a second, independent gate. It binds
+the deployed backend revision, vault contract, WASM and legal-policy hashes,
+frontend origins, nine evidence categories, current cost authorization,
+rollback evidence, escalation references and security/platform/treasury owner
+approvals. `GET /release` exposes a redacted status summary. See the
+[Mainnet release record](docs/mainnet-go-no-go-template.md).
 
 `STELLOC_VAULT_CONTRACT_ID` is also required and defaults in `.env.example` to
 the deployed Testnet vault. `POST /v1/vault/transactions` validates one of the

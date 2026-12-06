@@ -52,6 +52,12 @@ test("publishes a privacy-safe Testnet policy summary", async (t) => {
     termsUrl: null,
     privacyUrl: null,
   });
+  const release = await app.inject({ method: "GET", url: "/release" });
+  assert.deepEqual(release.json(), {
+    status: "NO_GO",
+    releaseId: null,
+    approved: false,
+  });
 });
 
 test("rejects untrusted browser origins and rate limits protected API calls", async (t) => {
