@@ -23,6 +23,33 @@ A smart contract can enforce spending policy, but an organisational application 
 
 This repository demonstrates how conventional TypeScript services can integrate Stellar RPC while retaining wallet-controlled signing and contract-enforced financial rules. Its transaction and event-indexing patterns are relevant to other Stellar applications that need reliable off-chain workflows without surrendering on-chain authority.
 
+## Transaction and audit workflow
+
+1. The client sends a supported action and public inputs to the preparation endpoint.
+2. The backend validates and simulates unsigned Soroban XDR against the configured vault.
+3. A user-controlled wallet signs outside the backend.
+4. The submission endpoint relays signed XDR and records the transaction hash and confirmation state using an idempotency key.
+5. The status endpoint refreshes confirmation from Stellar RPC.
+6. The audit indexer persists cursor-paginated events for allocation and payment history.
+
+## Data ownership
+
+| Record | Authoritative source |
+| --- | --- |
+| Allocation balance and spending policy | Soroban vault |
+| Organisation membership and application approval authority | PostgreSQL |
+| Transaction confirmation | Stellar RPC |
+| Searchable audit history | Indexed contract events |
+| Submission retry records | Backend submission repository |
+
+Versioned migrations cover organisation roles, audit events and wallet submissions. In-memory development storage is not durable. Production startup verifies migrations are applied.
+
+## Security and release boundaries
+
+Managed bearer tokens identify an organisation and member; the access-control service rejects mismatched organisation headers. The approval guard checks roles and allocation-scoped authority, while the contract independently requires the designated approver's authorization. The current frontend wallet helper does not attach production bearer headers; production authentication integration must be verified before release.
+
+The source tree includes tests for configuration, routes, approval authorization, migrations, operations, indexing, transaction preparation and submission. A real-wallet Testnet rehearsal, cursor recovery and receipt reconciliation are additional release requirements. The production gate also requires independent contract review, managed secrets, backup/restore evidence, monitoring, incident response and legal/treasury sign-off. See [production readiness](docs/production-readiness.md).
+
 ## Architecture and repositories
 
 | Repository | Responsibility |
