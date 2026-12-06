@@ -131,6 +131,12 @@ Production must set `STELLOC_ALLOWED_ORIGINS` to exact comma-separated frontend
 origins. Other browser origins are rejected; protected API calls are also
 limited to 120 requests per client IP each minute by default.
 
+Operational monitoring is available at `/metrics`. Protect it with a random
+`STELLOC_METRICS_TOKEN` and configure `STELLOC_ALERT_WEBHOOK_URL` for redacted
+database and Stellar RPC incident notifications. Encrypted PostgreSQL backup,
+clean-restore commands, the automated monthly rehearsal and evidence template
+are documented in the [operations runbook](docs/operations-runbook.md).
+
 ## Organisation roles and approval authority
 
 The database schema begins in

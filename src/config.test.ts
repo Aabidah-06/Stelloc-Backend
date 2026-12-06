@@ -48,6 +48,8 @@ test("rejects Testnet configuration in production", () => {
         STELLOC_ACCESS_TOKENS:
           '[{"token":"not-a-real-secret","organizationId":"org","memberId":"member"}]',
         STELLOC_ALLOWED_ORIGINS: "https://app.example.org",
+        STELLOC_METRICS_TOKEN: "a-secure-monitoring-token-with-32-characters",
+        STELLOC_ALERT_WEBHOOK_URL: "https://alerts.example.org/stelloc",
       }),
     (error: unknown) => {
       assert.ok(error instanceof ConfigurationError);
@@ -68,6 +70,8 @@ test("accepts explicit Mainnet production configuration", () => {
     STELLOC_ACCESS_TOKENS:
       '[{"token":"not-a-real-secret","organizationId":"org","memberId":"member"}]',
     STELLOC_ALLOWED_ORIGINS: "https://app.example.org",
+    STELLOC_METRICS_TOKEN: "a-secure-monitoring-token-with-32-characters",
+    STELLOC_ALERT_WEBHOOK_URL: "https://alerts.example.org/stelloc",
   });
   assert.equal(config.NODE_ENV, "production");
 });
@@ -81,6 +85,8 @@ test("requires an explicit browser origin allowlist in production", () => {
       STELLAR_NETWORK_PASSPHRASE: STELLAR_MAINNET_PASSPHRASE,
       DATABASE_URL: "postgresql://user:password@db.example/stelloc",
       STELLOC_ACCESS_TOKENS: "[]",
+      STELLOC_METRICS_TOKEN: "a-secure-monitoring-token-with-32-characters",
+      STELLOC_ALERT_WEBHOOK_URL: "https://alerts.example.org/stelloc",
     }),
   );
 });

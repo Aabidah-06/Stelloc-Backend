@@ -14,6 +14,7 @@ import {
   isApprovalAuthorizationError,
 } from "./approval-authorization.js";
 import type { AppConfig } from "./config.js";
+import { OperationalMonitor } from "./operations.js";
 import {
   VaultTransactionError,
   VaultTransactionService,
@@ -116,6 +117,7 @@ export interface AppDependencies {
   accessControl?: AccessControl;
   organizationAdministration?: OrganizationAdministrationService;
   readiness?: () => Promise<void>;
+  operationalMonitor?: OperationalMonitor;
 }
 
 export function buildApp(
@@ -148,6 +150,8 @@ export function buildApp(
       .filter(Boolean),
   );
   const rateWindows = new Map<string, { count: number; startedAt: number }>();
+  const operationalMonitor =
+    dependencies.operationalMonitor ?? new OperationalMonitor();
   app.addHook("onRequest", async (request, reply) => {
     reply.header("X-Content-Type-Options", "nosniff");
     reply.header("X-Frame-Options", "DENY");
@@ -200,6 +204,13 @@ export function buildApp(
           },
         });
   });
+  app.addHook("onResponse", async (request, reply) => {
+    operationalMonitor.recordHttpResponse(
+      request.method,
+      request.routeOptions.url ?? "unmatched",
+      reply.statusCode,
+    );
+  });
   const accessControl = dependencies.accessControl;
   if (accessControl)
     app.addHook("onRequest", async (request, reply) => {
@@ -233,12 +244,34 @@ export function buildApp(
     try {
       await dependencies.readiness?.();
       return { status: "ready", service: "stelloc-backend" };
-    } catch {
+    } catch (error) {
+      await operationalMonitor.recordDependencyFailure(
+        "database",
+        "readiness",
+        error,
+      );
       return reply.status(503).send({
         status: "not_ready",
         service: "stelloc-backend",
       });
     }
+  });
+  app.get("/metrics", async (request, reply) => {
+    const expectedToken = config.STELLOC_METRICS_TOKEN;
+    if (
+      expectedToken &&
+      request.headers.authorization !== `Bearer ${expectedToken}`
+    )
+      return reply.status(401).send({
+        error: {
+          code: "METRICS_AUTHENTICATION_REQUIRED",
+          message: "A valid metrics bearer token is required",
+          requestId: request.id,
+        },
+      });
+    return reply
+      .type("text/plain; version=0.0.4; charset=utf-8")
+      .send(operationalMonitor.renderPrometheus());
   });
   const admin = async (request: FastifyRequest, reply: FastifyReply) => {
     if (!accessControl || !dependencies.organizationAdministration)
@@ -532,7 +565,12 @@ export function buildApp(
     }
     try {
       return await dependencies.vaultAuditIndexer.sync();
-    } catch {
+    } catch (error) {
+      await operationalMonitor.recordDependencyFailure(
+        "stellar_rpc",
+        "event_index",
+        error,
+      );
       return reply.status(502).send({
         error: {
           code: "STELLAR_RPC_UNAVAILABLE",

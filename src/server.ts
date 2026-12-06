@@ -12,6 +12,7 @@ import {
 } from "./organizations.js";
 import { OrganizationAdministrationService } from "./organization-administration.js";
 import { verifyMigrations } from "./migrations.js";
+import { createWebhookAlertSink, OperationalMonitor } from "./operations.js";
 import { VaultTransactionService } from "./vault-transaction-service.js";
 import {
   InMemoryVaultAuditStore,
@@ -41,7 +42,13 @@ async function start(): Promise<void> {
     const organizations = databasePool
       ? new PostgresOrganizationRepository(databasePool)
       : new OrganizationRepository();
+    const operationalMonitor = new OperationalMonitor({
+      alertSink: config.STELLOC_ALERT_WEBHOOK_URL
+        ? createWebhookAlertSink(config.STELLOC_ALERT_WEBHOOK_URL)
+        : undefined,
+    });
     const app = buildApp(config, {
+      operationalMonitor,
       readiness: databasePool
         ? async () => {
             await databasePool.query("SELECT 1");

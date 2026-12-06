@@ -16,6 +16,8 @@
     "test": "node --import tsx --test src/**/*.test.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "backup:postgres": "bash scripts/backup-postgres.sh",
+    "restore:postgres": "bash scripts/restore-postgres.sh",
     "check": "npm run format:check && npm run typecheck && npm test"
   },
   "dependencies": {

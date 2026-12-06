@@ -1,0 +1,81 @@
+name: Operations rehearsal
+
+on:
+  pull_request:
+    paths:
+      - "scripts/**"
+      - "src/operations*"
+      - ".github/workflows/operations-rehearsal.yml"
+      - "db/migrations/**"
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 1 * *"
+
+permissions:
+  contents: read
+
+jobs:
+  backup-restore-and-alerts:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: rehearsal-password
+          POSTGRES_DB: stelloc_rehearsal
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d stelloc_rehearsal"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      SOURCE_DATABASE_URL: postgresql://postgres:rehearsal-password@127.0.0.1:5432/stelloc_rehearsal
+      RESTORE_DATABASE_URL: postgresql://postgres:rehearsal-password@127.0.0.1:5432/stelloc_restore
+      BACKUP_ENCRYPTION_PASSPHRASE: ephemeral-ci-rehearsal-key-not-for-production
+      STELLAR_RPC_URL: https://soroban-testnet.stellar.org
+      STELLAR_NETWORK_PASSPHRASE: Test SDF Network ; September 2015
+      STELLOC_VAULT_CONTRACT_ID: CDCBXLMB3SEFBLAOVKCFTLXV53A2MAUDD2WQ2SHLLN5WMAY4ARRPBPRF
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Apply migrations to source database
+        run: npm run migrate
+        env:
+          DATABASE_URL: ${{ env.SOURCE_DATABASE_URL }}
+      - name: Create encrypted backup
+        id: backup
+        run: bash scripts/backup-postgres.sh
+        env:
+          DATABASE_URL: ${{ env.SOURCE_DATABASE_URL }}
+          BACKUP_DIRECTORY: ${{ runner.temp }}/stelloc-backup
+      - name: Restore into a clean database
+        run: |
+          psql "$SOURCE_DATABASE_URL" --no-psqlrc --command="CREATE DATABASE stelloc_restore"
+          bash scripts/restore-postgres.sh
+        env:
+          BACKUP_FILE: ${{ steps.backup.outputs.backup_file }}
+      - name: Verify restored schema and record evidence
+        run: |
+          source_count="$(psql "$SOURCE_DATABASE_URL" -Atqc 'SELECT COUNT(*) FROM schema_migrations')"
+          restore_count="$(psql "$RESTORE_DATABASE_URL" -Atqc 'SELECT COUNT(*) FROM schema_migrations')"
+          test "$source_count" = "$restore_count"
+          printf '{"rehearsedAt":"%s","sourceMigrations":%s,"restoredMigrations":%s,"result":"PASS"}\n' \
+            "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$source_count" "$restore_count" \
+            > "${{ runner.temp }}/stelloc-backup/restore-evidence.json"
+      - name: Rehearse dependency alert delivery
+        run: >-
+          node --import tsx --test
+          --test-name-pattern="operational alert|cooldown|Prometheus metrics"
+          src/**/*.test.ts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: operations-rehearsal-${{ github.run_id }}
+          path: ${{ runner.temp }}/stelloc-backup
+          retention-days: 30
+          if-no-files-found: error

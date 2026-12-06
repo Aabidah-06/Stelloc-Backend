@@ -23,6 +23,8 @@ const environmentSchema = z.object({
   STELLOC_ACCESS_TOKENS: z.string().min(2).optional(),
   STELLOC_ALLOWED_ORIGINS: z.string().optional(),
   STELLOC_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(10_000).optional(),
+  STELLOC_METRICS_TOKEN: z.string().min(32).optional(),
+  STELLOC_ALERT_WEBHOOK_URL: z.string().url().optional(),
 });
 
 export type AppConfig = z.infer<typeof environmentSchema>;
@@ -57,6 +59,20 @@ export function readConfig(
     )
       throw new ConfigurationError([
         "STELLOC_ALLOWED_ORIGINS: is required in production to explicitly allow the deployed frontend",
+      ]);
+    if (
+      parsed.data.NODE_ENV === "production" &&
+      !parsed.data.STELLOC_METRICS_TOKEN
+    )
+      throw new ConfigurationError([
+        "STELLOC_METRICS_TOKEN: is required in production to protect operational metrics",
+      ]);
+    if (
+      parsed.data.NODE_ENV === "production" &&
+      !parsed.data.STELLOC_ALERT_WEBHOOK_URL
+    )
+      throw new ConfigurationError([
+        "STELLOC_ALERT_WEBHOOK_URL: is required in production for dependency incident delivery",
       ]);
     if (parsed.data.NODE_ENV === "production") {
       const rpcUrl = new URL(parsed.data.STELLAR_RPC_URL);
