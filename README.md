@@ -1,21 +1,27 @@
 # Stelloc Backend
 
-Application API and event indexer for Stelloc, a purpose-bound treasury system
-on Stellar. The backend is deliberately _not_ an authority over fund balances
-or payment restrictions: those are enforced by `Stelloc-Contracts` on Soroban.
+**The application API, transaction orchestration and audit indexing layer for purpose-bound treasuries on Stellar.**
 
+Stelloc Backend connects organisational workflows to the Soroban vault without becoming a custodian of treasury keys or the authority over token balances. It provides the application services needed to manage members, scope approval authority, prepare transactions, track submissions and retrieve indexed contract events.
 
-## About Stelloc
+## What the backend solves
 
-Stelloc is a purpose-bound treasury system built on Stellar and Soroban for organisations managing grants, departmental budgets, payroll and other earmarked funds.
+A smart contract can enforce spending policy, but an organisational application also needs member records, transaction preparation, retry handling and searchable audit histories. Combining those responsibilities inside a contract would unnecessarily put application metadata on-chain. Stelloc separates those concerns: PostgreSQL stores application records, Stellar RPC supplies transaction and event data, and Soroban independently decides whether a payment is valid.
 
-**Problem:** Conventional treasury balances do not enforce what money may be spent on, who may receive it or who must approve a payment. Organisations often rely on manual checks and fragmented audit records.
+## Service capabilities
 
-**Solution:** Stelloc associates funds with explicit allocation policies and enforces payment restrictions in a Soroban vault. Independent approval, recipient allowlists, spending limits and expiry rules make spending verifiable rather than dependent solely on an application administrator.
+| Service | Responsibility |
+| --- | --- |
+| Organisation administration | Member records, roles and allocation-specific approval authority. |
+| Approval guard | Reject self-approval and unauthorised application-level requests. |
+| Transaction preparation | Validate supported actions and simulate unsigned Soroban XDR. |
+| Submission relay | Accept signed envelopes, track hashes and handle idempotent retries. |
+| Audit index | Persist cursor-paginated contract events and expose allocation/payment histories. |
+| Operations | Health, metrics, migration management and documented backup procedures. |
 
-### Why Stellar?
+## Why this matters to Stellar
 
-Stellar provides the settlement network, token infrastructure and public transaction records; Soroban supplies programmable enforcement. Stelloc demonstrates how these capabilities can support accountable grant disbursement and organisational treasury workflows. Its separated architecture also gives ecosystem contributors reusable integration examples.
+This repository demonstrates how conventional TypeScript services can integrate Stellar RPC while retaining wallet-controlled signing and contract-enforced financial rules. Its transaction and event-indexing patterns are relevant to other Stellar applications that need reliable off-chain workflows without surrendering on-chain authority.
 
 ## Architecture and repositories
 
