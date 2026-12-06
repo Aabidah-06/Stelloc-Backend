@@ -7,6 +7,7 @@ import { ApprovalAuthorizationService } from "./approval-authorization.js";
 import type { AppConfig } from "./config.js";
 import { OrganizationRepository } from "./organizations.js";
 import { OrganizationAdministrationService } from "./organization-administration.js";
+import { OperationalMonitor, type OperationalAlert } from "./operations.js";
 import { InMemoryVaultAuditStore } from "./vault-audit.js";
 
 const config: AppConfig = {
@@ -88,6 +89,45 @@ test("reports readiness and fails closed when its dependency is unavailable", as
     (await unavailable.inject({ method: "GET", url: "/ready" })).statusCode,
     503,
   );
+});
+
+test("protects Prometheus metrics and reports database readiness alerts", async (t) => {
+  const alerts: OperationalAlert[] = [];
+  const monitor = new OperationalMonitor({
+    alertSink: async (alert) => {
+      alerts.push(alert);
+    },
+  });
+  const app = buildApp(
+    {
+      ...config,
+      STELLOC_METRICS_TOKEN: "a-secure-monitoring-token-with-32-characters",
+    },
+    {
+      operationalMonitor: monitor,
+      readiness: async () => Promise.reject(new Error("database unavailable")),
+    },
+  );
+  t.after(() => app.close());
+
+  await app.inject({ method: "GET", url: "/ready" });
+  const anonymous = await app.inject({ method: "GET", url: "/metrics" });
+  const authorized = await app.inject({
+    method: "GET",
+    url: "/metrics",
+    headers: {
+      authorization: "Bearer a-secure-monitoring-token-with-32-characters",
+    },
+  });
+
+  assert.equal(anonymous.statusCode, 401);
+  assert.equal(authorized.statusCode, 200);
+  assert.match(authorized.headers["content-type"]!, /text\/plain/);
+  assert.match(
+    authorized.body,
+    /stelloc_dependency_failures_total\{dependency="database",operation="readiness"\} 1/,
+  );
+  assert.equal(alerts[0]?.dependency, "database");
 });
 
 test("returns a structured error for an unknown route", async (t) => {
