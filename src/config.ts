@@ -1,4 +1,11 @@
+import { createHash } from "node:crypto";
+
 import { z } from "zod";
+import {
+  MainnetReleaseError,
+  parseMainnetRelease,
+  type MainnetRelease,
+} from "./mainnet-release.js";
 import { parseReleasePolicy, ReleasePolicyError } from "./release-policy.js";
 
 export const STELLAR_MAINNET_PASSPHRASE =
@@ -28,6 +35,15 @@ const environmentSchema = z.object({
   STELLOC_METRICS_TOKEN: z.string().min(32).optional(),
   STELLOC_ALERT_WEBHOOK_URL: z.string().url().optional(),
   STELLOC_RELEASE_POLICY_JSON: z.string().min(2).optional(),
+  STELLOC_MAINNET_RELEASE_JSON: z.string().min(2).optional(),
+  STELLOC_BACKEND_REVISION: z
+    .string()
+    .regex(/^[a-f0-9]{40}$/i)
+    .optional(),
+  STELLOC_CONTRACT_WASM_SHA256: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/i)
+    .optional(),
 });
 
 export type AppConfig = z.infer<typeof environmentSchema>;
@@ -44,6 +60,21 @@ export function readConfig(
 ): AppConfig {
   const parsed = environmentSchema.safeParse(environment);
   if (parsed.success) {
+    let mainnetRelease: MainnetRelease | undefined;
+    if (parsed.data.STELLOC_MAINNET_RELEASE_JSON)
+      try {
+        mainnetRelease = parseMainnetRelease(
+          parsed.data.STELLOC_MAINNET_RELEASE_JSON,
+        );
+      } catch (error) {
+        if (error instanceof MainnetReleaseError)
+          throw new ConfigurationError(
+            error.issues.map(
+              (issue) => `STELLOC_MAINNET_RELEASE_JSON.${issue}`,
+            ),
+          );
+        throw error;
+      }
     if (parsed.data.STELLOC_RELEASE_POLICY_JSON)
       try {
         parseReleasePolicy(parsed.data.STELLOC_RELEASE_POLICY_JSON);
@@ -114,6 +145,60 @@ export function readConfig(
         issues.push(
           "STELLOC_RELEASE_POLICY_JSON: Mainnet release policy must be approved",
         );
+      if (!mainnetRelease)
+        issues.push(
+          "STELLOC_MAINNET_RELEASE_JSON: Mainnet requires an approved release record",
+        );
+      else {
+        if (mainnetRelease.status !== "APPROVED_FOR_MAINNET")
+          issues.push(
+            "STELLOC_MAINNET_RELEASE_JSON: release decision must be APPROVED_FOR_MAINNET",
+          );
+        if (
+          !parsed.data.STELLOC_BACKEND_REVISION ||
+          mainnetRelease.backendRevision !==
+            parsed.data.STELLOC_BACKEND_REVISION
+        )
+          issues.push(
+            "STELLOC_BACKEND_REVISION: must match the approved release record",
+          );
+        if (
+          !parsed.data.STELLOC_CONTRACT_WASM_SHA256 ||
+          mainnetRelease.contractWasmSha256 !==
+            parsed.data.STELLOC_CONTRACT_WASM_SHA256
+        )
+          issues.push(
+            "STELLOC_CONTRACT_WASM_SHA256: must match the approved release record",
+          );
+        if (
+          mainnetRelease.vaultContractId !==
+          parsed.data.STELLOC_VAULT_CONTRACT_ID
+        )
+          issues.push(
+            "STELLOC_VAULT_CONTRACT_ID: must match the approved release record",
+          );
+        const configuredOrigins = (parsed.data.STELLOC_ALLOWED_ORIGINS ?? "")
+          .split(",")
+          .map((origin) => origin.trim())
+          .filter(Boolean)
+          .sort();
+        if (
+          JSON.stringify(configuredOrigins) !==
+          JSON.stringify([...mainnetRelease.frontendOrigins].sort())
+        )
+          issues.push(
+            "STELLOC_ALLOWED_ORIGINS: must match the approved release record",
+          );
+        if (parsed.data.STELLOC_RELEASE_POLICY_JSON) {
+          const legalPolicySha256 = createHash("sha256")
+            .update(parsed.data.STELLOC_RELEASE_POLICY_JSON)
+            .digest("hex");
+          if (mainnetRelease.legalPolicySha256 !== legalPolicySha256)
+            issues.push(
+              "STELLOC_RELEASE_POLICY_JSON: content hash must match the approved release record",
+            );
+        }
+      }
       if (issues.length > 0) throw new ConfigurationError(issues);
     }
     if (

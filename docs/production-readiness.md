@@ -35,6 +35,12 @@ to collect the non-technical approvals required for this gate.
 Use the [Mainnet go/no-go release record](mainnet-go-no-go-template.md) to
 assemble all evidence and record the final funding decision.
 
+Mainnet startup also requires the machine-verifiable release record documented
+there. It must be `APPROVED_FOR_MAINNET`, unexpired and match the deployed
+backend revision, vault ID, WASM hash, legal-policy hash and frontend origins.
+Use the protected `mainnet-approval` GitHub environment to require human review
+before the release-gate workflow can access that record.
+
 ## Incident minimums
 
 - Stop new transaction preparation when transaction integrity is uncertain.

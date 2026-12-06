@@ -1,0 +1,23 @@
+name: Mainnet release gate
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-approved-record:
+    runs-on: ubuntu-latest
+    environment: mainnet-approval
+    env:
+      STELLOC_MAINNET_RELEASE_JSON: ${{ secrets.STELLOC_MAINNET_RELEASE_JSON }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Validate evidence, budget, contacts and approvals
+        run: npm run release:verify

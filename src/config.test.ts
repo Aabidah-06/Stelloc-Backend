@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 
 import {
@@ -6,6 +7,10 @@ import {
   readConfig,
   STELLAR_MAINNET_PASSPHRASE,
 } from "./config.js";
+import {
+  requiredReleaseApprovalRoles,
+  requiredReleaseGates,
+} from "./mainnet-release.js";
 
 const validEnvironment = {
   STELLAR_RPC_URL: "https://soroban-testnet.stellar.org",
@@ -38,6 +43,67 @@ const approvedPolicyJson = JSON.stringify({
     approvedAt: "2026-12-06T12:00:00.000Z",
     evidenceUrl: `https://records.example/${role}`,
     evidenceSha256: "a".repeat(64),
+  })),
+});
+
+const approvedReleaseJson = JSON.stringify({
+  schemaVersion: 1,
+  releaseId: "stelloc-2026-12-mainnet",
+  status: "APPROVED_FOR_MAINNET",
+  backendRevision: "b".repeat(40),
+  vaultContractId: "CDCBXLMB3SEFBLAOVKCFTLXV53A2MAUDD2WQ2SHLLN5WMAY4ARRPBPRF",
+  contractWasmSha256: "c".repeat(64),
+  legalPolicySha256: createHash("sha256")
+    .update(approvedPolicyJson)
+    .digest("hex"),
+  frontendOrigins: ["https://app.example.org"],
+  budget: {
+    quotedAt: "2026-12-06T12:00:00.000Z",
+    validUntil: "2027-01-06T12:00:00.000Z",
+    currency: "USD",
+    xlmUsdRate: 0.25,
+    stellarBaseReserveXlm: 0.5,
+    estimatedOneTimeReserveXlm: 10,
+    estimatedMonthlyFeesXlm: 2,
+    rpcMonthlyUsd: 25,
+    databaseMonthlyUsd: 20,
+    backendHostingMonthlyUsd: 10,
+    frontendHostingMonthlyUsd: 0,
+    monitoringMonthlyUsd: 10,
+    contingencyMonthlyUsd: 15,
+    approvedMonthlyUsdCap: 100,
+    approvedOneTimeXlmCap: 25,
+    assumptionsUrl: "https://records.example/budget",
+  },
+  rollback: {
+    planUrl: "https://records.example/rollback",
+    planSha256: "e".repeat(64),
+    testedAt: "2026-12-06T12:00:00.000Z",
+  },
+  evidence: requiredReleaseGates.map((gate) => ({
+    id: `evidence-${gate}`,
+    gate,
+    owner: `Test ${gate}`,
+    approvedAt: "2026-12-06T12:00:00.000Z",
+    url: `https://records.example/gates/${gate}`,
+    sha256: "f".repeat(64),
+  })),
+  approvals: requiredReleaseApprovalRoles.map((role) => ({
+    role,
+    approver: `Test ${role}`,
+    approvedAt: "2026-12-06T12:00:00.000Z",
+    evidenceUrl: `https://records.example/approvals/${role}`,
+    evidenceSha256: "1".repeat(64),
+  })),
+  escalationContacts: [
+    "security",
+    "platform_on_call",
+    "incident_commander",
+    "treasury",
+  ].map((role) => ({
+    role,
+    owner: `Test ${role}`,
+    privateContactReference: `https://records.example/contacts/${role}`,
   })),
 });
 
@@ -103,6 +169,9 @@ test("accepts explicit Mainnet production configuration", () => {
     STELLOC_METRICS_TOKEN: "a-secure-monitoring-token-with-32-characters",
     STELLOC_ALERT_WEBHOOK_URL: "https://alerts.example.org/stelloc",
     STELLOC_RELEASE_POLICY_JSON: approvedPolicyJson,
+    STELLOC_MAINNET_RELEASE_JSON: approvedReleaseJson,
+    STELLOC_BACKEND_REVISION: "b".repeat(40),
+    STELLOC_CONTRACT_WASM_SHA256: "c".repeat(64),
   });
   assert.equal(config.NODE_ENV, "production");
 });

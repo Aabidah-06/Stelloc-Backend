@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "releaseId": "stelloc-example-no-go",
+  "status": "NO_GO",
+  "backendRevision": "0000000000000000000000000000000000000000",
+  "vaultContractId": "CDCBXLMB3SEFBLAOVKCFTLXV53A2MAUDD2WQ2SHLLN5WMAY4ARRPBPRF",
+  "contractWasmSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "legalPolicySha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "frontendOrigins": ["https://stelloc-frontend.vercel.app"],
+  "budget": {
+    "quotedAt": "2026-12-06T00:00:00.000Z",
+    "validUntil": "2026-12-07T00:00:00.000Z",
+    "currency": "USD",
+    "xlmUsdRate": 1,
+    "stellarBaseReserveXlm": 0,
+    "estimatedOneTimeReserveXlm": 0,
+    "estimatedMonthlyFeesXlm": 0,
+    "rpcMonthlyUsd": 0,
+    "databaseMonthlyUsd": 0,
+    "backendHostingMonthlyUsd": 0,
+    "frontendHostingMonthlyUsd": 0,
+    "monitoringMonthlyUsd": 0,
+    "contingencyMonthlyUsd": 0,
+    "approvedMonthlyUsdCap": 1,
+    "approvedOneTimeXlmCap": 1,
+    "assumptionsUrl": "https://github.com/Stellocation/Stelloc-Backend/issues/19"
+  },
+  "rollback": {
+    "planUrl": "https://github.com/Stellocation/Stelloc-Backend/issues/19",
+    "planSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "testedAt": "2026-12-06T00:00:00.000Z"
+  },
+  "evidence": [],
+  "approvals": [],
+  "escalationContacts": []
+}
