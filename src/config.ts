@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parseReleasePolicy, ReleasePolicyError } from "./release-policy.js";
 
 export const STELLAR_MAINNET_PASSPHRASE =
   "Public Global Stellar Network ; September 2015";
@@ -13,6 +14,7 @@ const environmentSchema = z.object({
   LOG_LEVEL: z
     .enum(["fatal", "error", "warn", "info", "debug", "trace"])
     .default("info"),
+  STELLOC_NETWORK_MODE: z.enum(["testnet", "mainnet"]).default("testnet"),
   STELLAR_RPC_URL: z.string().url(),
   STELLAR_NETWORK_PASSPHRASE: z.string().min(1),
   STELLOC_VAULT_CONTRACT_ID: z
@@ -25,6 +27,7 @@ const environmentSchema = z.object({
   STELLOC_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(10_000).optional(),
   STELLOC_METRICS_TOKEN: z.string().min(32).optional(),
   STELLOC_ALERT_WEBHOOK_URL: z.string().url().optional(),
+  STELLOC_RELEASE_POLICY_JSON: z.string().min(2).optional(),
 });
 
 export type AppConfig = z.infer<typeof environmentSchema>;
@@ -41,6 +44,16 @@ export function readConfig(
 ): AppConfig {
   const parsed = environmentSchema.safeParse(environment);
   if (parsed.success) {
+    if (parsed.data.STELLOC_RELEASE_POLICY_JSON)
+      try {
+        parseReleasePolicy(parsed.data.STELLOC_RELEASE_POLICY_JSON);
+      } catch (error) {
+        if (error instanceof ReleasePolicyError)
+          throw new ConfigurationError(
+            error.issues.map((issue) => `STELLOC_RELEASE_POLICY_JSON.${issue}`),
+          );
+        throw error;
+      }
     if (parsed.data.NODE_ENV === "production" && !parsed.data.DATABASE_URL) {
       throw new ConfigurationError([
         "DATABASE_URL: is required in production for durable audit and authorization records",
@@ -74,12 +87,14 @@ export function readConfig(
       throw new ConfigurationError([
         "STELLOC_ALERT_WEBHOOK_URL: is required in production for dependency incident delivery",
       ]);
-    if (parsed.data.NODE_ENV === "production") {
+    if (parsed.data.STELLOC_NETWORK_MODE === "mainnet") {
       const rpcUrl = new URL(parsed.data.STELLAR_RPC_URL);
       const usesTestnetRpc = `${rpcUrl.hostname}${rpcUrl.pathname}`
         .toLowerCase()
         .includes("testnet");
       const issues: string[] = [];
+      if (parsed.data.NODE_ENV !== "production")
+        issues.push("NODE_ENV: Mainnet requires production mode");
       if (parsed.data.STELLAR_NETWORK_PASSPHRASE !== STELLAR_MAINNET_PASSPHRASE)
         issues.push(
           "STELLAR_NETWORK_PASSPHRASE: production requires the Stellar Mainnet passphrase",
@@ -88,8 +103,26 @@ export function readConfig(
         issues.push(
           "STELLAR_RPC_URL: production must not use a Testnet RPC endpoint",
         );
+      if (!parsed.data.STELLOC_RELEASE_POLICY_JSON)
+        issues.push(
+          "STELLOC_RELEASE_POLICY_JSON: Mainnet requires an approved legal and treasury policy",
+        );
+      else if (
+        parseReleasePolicy(parsed.data.STELLOC_RELEASE_POLICY_JSON).status !==
+        "approved"
+      )
+        issues.push(
+          "STELLOC_RELEASE_POLICY_JSON: Mainnet release policy must be approved",
+        );
       if (issues.length > 0) throw new ConfigurationError(issues);
     }
+    if (
+      parsed.data.STELLOC_NETWORK_MODE === "testnet" &&
+      parsed.data.STELLAR_NETWORK_PASSPHRASE !== STELLAR_TESTNET_PASSPHRASE
+    )
+      throw new ConfigurationError([
+        "STELLAR_NETWORK_PASSPHRASE: Testnet mode requires the Stellar Testnet passphrase",
+      ]);
     return parsed.data;
   }
 

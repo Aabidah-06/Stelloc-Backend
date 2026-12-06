@@ -14,12 +14,40 @@ const validEnvironment = {
     "CDCBXLMB3SEFBLAOVKCFTLXV53A2MAUDD2WQ2SHLLN5WMAY4ARRPBPRF",
 };
 
+const approvedPolicyJson = JSON.stringify({
+  schemaVersion: 1,
+  status: "approved",
+  jurisdictions: ["NG"],
+  organizationTypes: ["ngo", "government"],
+  custodyModel: "non-custodial",
+  supportedTokenContractIds: [
+    "CDCBXLMB3SEFBLAOVKCFTLXV53A2MAUDD2WQ2SHLLN5WMAY4ARRPBPRF",
+  ],
+  recordRetentionDays: 365,
+  termsUrl: "https://stelloc.example/terms",
+  privacyUrl: "https://stelloc.example/privacy",
+  approvals: [
+    "qualified_counsel",
+    "product_owner",
+    "security_lead",
+    "compliance_owner",
+    "treasury_owner",
+  ].map((role) => ({
+    role,
+    approver: `Test ${role}`,
+    approvedAt: "2026-12-06T12:00:00.000Z",
+    evidenceUrl: `https://records.example/${role}`,
+    evidenceSha256: "a".repeat(64),
+  })),
+});
+
 test("reads a valid configuration and applies safe local defaults", () => {
   assert.deepEqual(readConfig(validEnvironment), {
     NODE_ENV: "development",
     HOST: "127.0.0.1",
     PORT: 3000,
     LOG_LEVEL: "info",
+    STELLOC_NETWORK_MODE: "testnet",
     STELLOC_EVENT_START_LEDGER: 1,
     ...validEnvironment,
   });
@@ -38,12 +66,13 @@ test("reports missing Stellar configuration", () => {
   );
 });
 
-test("rejects Testnet configuration in production", () => {
+test("rejects Testnet configuration when Mainnet is requested", () => {
   assert.throws(
     () =>
       readConfig({
         ...validEnvironment,
         NODE_ENV: "production",
+        STELLOC_NETWORK_MODE: "mainnet",
         DATABASE_URL: "postgresql://user:password@db.example/stelloc",
         STELLOC_ACCESS_TOKENS:
           '[{"token":"not-a-real-secret","organizationId":"org","memberId":"member"}]',
@@ -64,6 +93,7 @@ test("accepts explicit Mainnet production configuration", () => {
   const config = readConfig({
     ...validEnvironment,
     NODE_ENV: "production",
+    STELLOC_NETWORK_MODE: "mainnet",
     STELLAR_RPC_URL: "https://soroban-rpc.mainnet.example",
     STELLAR_NETWORK_PASSPHRASE: STELLAR_MAINNET_PASSPHRASE,
     DATABASE_URL: "postgresql://user:password@db.example/stelloc",
@@ -72,7 +102,23 @@ test("accepts explicit Mainnet production configuration", () => {
     STELLOC_ALLOWED_ORIGINS: "https://app.example.org",
     STELLOC_METRICS_TOKEN: "a-secure-monitoring-token-with-32-characters",
     STELLOC_ALERT_WEBHOOK_URL: "https://alerts.example.org/stelloc",
+    STELLOC_RELEASE_POLICY_JSON: approvedPolicyJson,
   });
+  assert.equal(config.NODE_ENV, "production");
+});
+
+test("keeps a production deployment on Testnet unless Mainnet is explicit", () => {
+  const config = readConfig({
+    ...validEnvironment,
+    NODE_ENV: "production",
+    DATABASE_URL: "postgresql://user:password@db.example/stelloc",
+    STELLOC_ACCESS_TOKENS:
+      '[{"token":"not-a-real-secret","organizationId":"org","memberId":"member"}]',
+    STELLOC_ALLOWED_ORIGINS: "https://app.example.org",
+    STELLOC_METRICS_TOKEN: "a-secure-monitoring-token-with-32-characters",
+    STELLOC_ALERT_WEBHOOK_URL: "https://alerts.example.org/stelloc",
+  });
+  assert.equal(config.STELLOC_NETWORK_MODE, "testnet");
   assert.equal(config.NODE_ENV, "production");
 });
 
@@ -81,8 +127,6 @@ test("requires an explicit browser origin allowlist in production", () => {
     readConfig({
       ...validEnvironment,
       NODE_ENV: "production",
-      STELLAR_RPC_URL: "https://soroban-rpc.mainnet.example",
-      STELLAR_NETWORK_PASSPHRASE: STELLAR_MAINNET_PASSPHRASE,
       DATABASE_URL: "postgresql://user:password@db.example/stelloc",
       STELLOC_ACCESS_TOKENS: "[]",
       STELLOC_METRICS_TOKEN: "a-secure-monitoring-token-with-32-characters",
