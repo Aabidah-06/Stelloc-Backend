@@ -10,14 +10,14 @@ A smart contract can enforce spending policy, but an organisational application 
 
 ## Service capabilities
 
-| Service | Responsibility |
-| --- | --- |
-| Organisation administration | Member records, roles and allocation-specific approval authority. |
-| Approval guard | Reject self-approval and unauthorised application-level requests. |
-| Transaction preparation | Validate supported actions and simulate unsigned Soroban XDR. |
-| Submission relay | Accept signed envelopes, track hashes and handle idempotent retries. |
-| Audit index | Persist cursor-paginated contract events and expose allocation/payment histories. |
-| Operations | Health, metrics, migration management and documented backup procedures. |
+| Service                     | Responsibility                                                                    |
+| --------------------------- | --------------------------------------------------------------------------------- |
+| Organisation administration | Member records, roles and allocation-specific approval authority.                 |
+| Approval guard              | Reject self-approval and unauthorised application-level requests.                 |
+| Transaction preparation     | Validate supported actions and simulate unsigned Soroban XDR.                     |
+| Submission relay            | Accept signed envelopes, track hashes and handle idempotent retries.              |
+| Audit index                 | Persist cursor-paginated contract events and expose allocation/payment histories. |
+| Operations                  | Health, metrics, migration management and documented backup procedures.           |
 
 ## Why this matters to Stellar
 
@@ -34,13 +34,13 @@ This repository demonstrates how conventional TypeScript services can integrate 
 
 ## Data ownership
 
-| Record | Authoritative source |
-| --- | --- |
-| Allocation balance and spending policy | Soroban vault |
-| Organisation membership and application approval authority | PostgreSQL |
-| Transaction confirmation | Stellar RPC |
-| Searchable audit history | Indexed contract events |
-| Submission retry records | Backend submission repository |
+| Record                                                     | Authoritative source          |
+| ---------------------------------------------------------- | ----------------------------- |
+| Allocation balance and spending policy                     | Soroban vault                 |
+| Organisation membership and application approval authority | PostgreSQL                    |
+| Transaction confirmation                                   | Stellar RPC                   |
+| Searchable audit history                                   | Indexed contract events       |
+| Submission retry records                                   | Backend submission repository |
 
 Versioned migrations cover organisation roles, audit events and wallet submissions. In-memory development storage is not durable. Production startup verifies migrations are applied.
 
@@ -52,11 +52,11 @@ The source tree includes tests for configuration, routes, approval authorization
 
 ## Architecture and repositories
 
-| Repository | Responsibility |
-| --- | --- |
-| [Stelloc-Frontend](https://github.com/Stellocation/Stelloc-Frontend) | Dashboard, user interaction and wallet signing |
-| [Stelloc-Backend](https://github.com/Stellocation/Stelloc-Backend) | Organisation metadata, unsigned transaction preparation, relay and event indexing |
-| [Stelloc-Contracts](https://github.com/Stellocation/Stelloc-Contracts) | On-chain allocation policy, balances, approval and settlement |
+| Repository                                                             | Responsibility                                                                    |
+| ---------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| [Stelloc-Frontend](https://github.com/Stellocation/Stelloc-Frontend)   | Dashboard, user interaction and wallet signing                                    |
+| [Stelloc-Backend](https://github.com/Stellocation/Stelloc-Backend)     | Organisation metadata, unsigned transaction preparation, relay and event indexing |
+| [Stelloc-Contracts](https://github.com/Stellocation/Stelloc-Contracts) | On-chain allocation policy, balances, approval and settlement                     |
 
 The dashboard requests unsigned transaction XDR from the API; the wallet signs it and the API can relay the signed envelope to Stellar RPC. The Soroban vault enforces policy and emits events, which the backend indexes for audit views. Off-chain records do not override on-chain balances or permissions.
 
@@ -66,20 +66,21 @@ Development and evaluation are Testnet-first. The contracts repository records a
 
 ## API reference at a glance
 
-| Method | Route | Purpose |
-| --- | --- | --- |
-| GET | /health | Service health |
-| GET | /metrics | Operational metrics |
-| POST | /v1/organization/members | Member administration |
-| POST | /v1/organization/roles | Role administration |
-| POST | /v1/organization/approval-authorities | Allocation approval authority |
-| POST | /v1/payment-approvals/authorize | Approval guard |
-| POST | /v1/vault/transactions | Prepare unsigned XDR |
-| POST | /v1/vault/transactions/submit | Relay signed XDR |
-| GET | /v1/vault/transactions/:transactionHash/status | Refresh submission status |
-| POST | /v1/audit/index | Index event page |
-| GET | /v1/audit/allocations/:allocationId | Allocation history |
-| GET | /v1/audit/payments/:paymentId | Payment history |
+| Method | Route                                          | Purpose                       |
+| ------ | ---------------------------------------------- | ----------------------------- |
+| GET    | /health                                        | Service health                |
+| GET    | /policy                                        | Public release-policy scope   |
+| GET    | /metrics                                       | Operational metrics           |
+| POST   | /v1/organization/members                       | Member administration         |
+| POST   | /v1/organization/roles                         | Role administration           |
+| POST   | /v1/organization/approval-authorities          | Allocation approval authority |
+| POST   | /v1/payment-approvals/authorize                | Approval guard                |
+| POST   | /v1/vault/transactions                         | Prepare unsigned XDR          |
+| POST   | /v1/vault/transactions/submit                  | Relay signed XDR              |
+| GET    | /v1/vault/transactions/:transactionHash/status | Refresh submission status     |
+| POST   | /v1/audit/index                                | Index event page              |
+| GET    | /v1/audit/allocations/:allocationId            | Allocation history            |
+| GET    | /v1/audit/payments/:paymentId                  | Payment history               |
 
 See [src/app.ts](src/app.ts) for route schemas and [src/](src/) for service implementations.
 
@@ -233,6 +234,15 @@ Operational monitoring is available at `/metrics`. Protect it with a random
 database and Stellar RPC incident notifications. Encrypted PostgreSQL backup,
 clean-restore commands, the automated monthly rehearsal and evidence template
 are documented in the [operations runbook](docs/operations-runbook.md).
+
+Network selection is explicit through `STELLOC_NETWORK_MODE`. A production
+Testnet deployment remains Testnet; `NODE_ENV=production` never silently enables
+real funds. Mainnet additionally requires an approved
+`STELLOC_RELEASE_POLICY_JSON` containing jurisdiction, organisation, custody,
+asset, retention, disclosure and accountable sign-off evidence. Startup fails
+closed when it is missing or incomplete. `GET /policy` exposes the safe public
+scope without signatory details, and allocation preparation rejects tokens not
+listed by the policy.
 
 ## Organisation roles and approval authority
 
