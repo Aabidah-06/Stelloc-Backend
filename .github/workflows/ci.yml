@@ -20,5 +20,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: Diagnose formatter parity
+        run: npm run format && git diff -- README.md && git diff --exit-code
       - run: npm run check
       - run: npm run build
