@@ -10,6 +10,7 @@ import {
 } from "@stellar/stellar-sdk";
 
 import type { AppConfig } from "./config.js";
+import { parseReleasePolicy } from "./release-policy.js";
 
 const vaultContractErrors: Record<number, { code: string; message: string }> = {
   3: {
@@ -129,6 +130,7 @@ function i128(value: string) {
 
 export class VaultTransactionService {
   private readonly contract: Contract;
+  private readonly supportedTokenContractIds?: Set<string>;
 
   public constructor(
     private readonly config: AppConfig,
@@ -137,6 +139,12 @@ export class VaultTransactionService {
     ),
   ) {
     this.contract = new Contract(config.STELLOC_VAULT_CONTRACT_ID);
+    this.supportedTokenContractIds = config.STELLOC_RELEASE_POLICY_JSON
+      ? new Set(
+          parseReleasePolicy(config.STELLOC_RELEASE_POLICY_JSON)
+            .supportedTokenContractIds,
+        )
+      : undefined;
   }
 
   public async prepare(
@@ -149,6 +157,16 @@ export class VaultTransactionService {
         400,
       );
     }
+    if (
+      request.action === "create-allocation" &&
+      this.supportedTokenContractIds &&
+      !this.supportedTokenContractIds.has(request.token)
+    )
+      throw new VaultTransactionError(
+        "TOKEN_NOT_SUPPORTED",
+        "The token is not permitted by the approved release policy",
+        403,
+      );
 
     try {
       const sourceAccount = await this.soroban.getAccount(

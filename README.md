@@ -140,11 +140,20 @@ must send `Authorization: Bearer <token>` and a matching
 `X-Stelloc-Organization-Id`; health remains public. Never place these tokens
 in frontend code or the repository.
 
-Production requires an explicit Stellar Mainnet passphrase and a non-Testnet
+Mainnet mode requires an explicit Stellar Mainnet passphrase and a non-Testnet
 RPC endpoint. It fails closed if either is Testnet-configured. Local `.env`
 defaults intentionally remain Testnet-only for safe development. See
 [`docs/production-secrets.md`](docs/production-secrets.md) for the managed
 secret contract, log-redaction policy and rotation procedure.
+
+Network selection is explicit through `STELLOC_NETWORK_MODE`. A production
+Testnet deployment remains Testnet; `NODE_ENV=production` never silently enables
+real funds. Mainnet additionally requires an approved
+`STELLOC_RELEASE_POLICY_JSON` containing jurisdiction, organisation, custody,
+asset, retention, disclosure and accountable sign-off evidence. Startup fails
+closed when it is missing or incomplete. `GET /policy` exposes the safe public
+scope without signatory details, and allocation preparation rejects tokens not
+listed by the policy.
 
 `STELLOC_VAULT_CONTRACT_ID` is also required and defaults in `.env.example` to
 the deployed Testnet vault. `POST /v1/vault/transactions` validates one of the

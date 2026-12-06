@@ -18,6 +18,7 @@ const config: AppConfig = {
   HOST: "127.0.0.1",
   PORT: 3000,
   LOG_LEVEL: "fatal",
+  STELLOC_NETWORK_MODE: "testnet",
   STELLAR_RPC_URL: "https://soroban-testnet.stellar.org",
   STELLAR_NETWORK_PASSPHRASE: "Test SDF Network ; September 2015",
   STELLOC_VAULT_CONTRACT_ID:
@@ -89,4 +90,33 @@ test("maps known contract failures to actionable API errors", async () => {
     assert.equal(error.statusCode, 422);
     return true;
   });
+});
+
+test("rejects allocation assets outside the configured release policy", async () => {
+  const service = new VaultTransactionService({
+    ...config,
+    STELLOC_RELEASE_POLICY_JSON: JSON.stringify({
+      schemaVersion: 1,
+      status: "draft",
+      jurisdictions: ["NG"],
+      organizationTypes: ["ngo"],
+      custodyModel: "non-custodial",
+      supportedTokenContractIds: [config.STELLOC_VAULT_CONTRACT_ID],
+      recordRetentionDays: 365,
+      termsUrl: "https://stelloc.example/terms",
+      privacyUrl: "https://stelloc.example/privacy",
+      approvals: [],
+    }),
+  });
+  const create = requests[0]!;
+  assert.equal(create.action, "create-allocation");
+  await assert.rejects(
+    service.prepare({ ...create, token: "CUNAPPROVED" }),
+    (error: unknown) => {
+      assert.ok(error instanceof VaultTransactionError);
+      assert.equal(error.code, "TOKEN_NOT_SUPPORTED");
+      assert.equal(error.statusCode, 403);
+      return true;
+    },
+  );
 });

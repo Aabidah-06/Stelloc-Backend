@@ -21,6 +21,7 @@ const config: AppConfig = {
   HOST: "127.0.0.1",
   PORT: 3000,
   LOG_LEVEL: "fatal",
+  STELLOC_NETWORK_MODE: "testnet",
   STELLAR_RPC_URL: "https://soroban-testnet.stellar.org",
   STELLAR_NETWORK_PASSPHRASE: "Test SDF Network ; September 2015",
   STELLOC_VAULT_CONTRACT_ID:

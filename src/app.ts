@@ -15,6 +15,7 @@ import {
 } from "./approval-authorization.js";
 import type { AppConfig } from "./config.js";
 import { OperationalMonitor } from "./operations.js";
+import { publicReleasePolicy } from "./release-policy.js";
 import {
   VaultTransactionError,
   VaultTransactionService,
@@ -240,6 +241,12 @@ export function buildApp(
     service: "stelloc-backend",
     environment: config.NODE_ENV,
   }));
+  app.get("/policy", async () =>
+    publicReleasePolicy(
+      config.STELLOC_NETWORK_MODE,
+      config.STELLOC_RELEASE_POLICY_JSON,
+    ),
+  );
   app.get("/ready", async (_request, reply) => {
     try {
       await dependencies.readiness?.();

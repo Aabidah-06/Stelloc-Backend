@@ -15,6 +15,7 @@ const config: AppConfig = {
   HOST: "127.0.0.1",
   PORT: 3000,
   LOG_LEVEL: "fatal",
+  STELLOC_NETWORK_MODE: "testnet",
   STELLAR_RPC_URL: "https://soroban-testnet.stellar.org",
   STELLAR_NETWORK_PASSPHRASE: "Test SDF Network ; September 2015",
   STELLOC_VAULT_CONTRACT_ID:
@@ -31,6 +32,25 @@ test("reports service health", async (t) => {
     status: "ok",
     service: "stelloc-backend",
     environment: "test",
+  });
+});
+
+test("publishes a privacy-safe Testnet policy summary", async (t) => {
+  const app = buildApp(config);
+  t.after(() => app.close());
+  const response = await app.inject({ method: "GET", url: "/policy" });
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.json(), {
+    networkMode: "testnet",
+    mainnetEnabled: false,
+    status: "unapproved",
+    custodyModel: "non-custodial",
+    jurisdictions: [],
+    organizationTypes: [],
+    supportedTokenContractIds: [],
+    recordRetentionDays: null,
+    termsUrl: null,
+    privacyUrl: null,
   });
 });
 
