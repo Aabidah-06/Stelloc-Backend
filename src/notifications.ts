@@ -146,6 +146,10 @@ export class PostgresNotificationStore implements NotificationStore {
       `UPDATE notification_jobs SET status='delivering'
        WHERE id IN (SELECT id FROM notification_jobs
          WHERE status='queued' AND next_attempt_at <= $1
+           AND EXISTS (SELECT 1 FROM notification_preferences p
+               WHERE p.organization_id=notification_jobs.organization_id
+                 AND p.member_id=notification_jobs.member_id
+                 AND p.channel=notification_jobs.channel AND p.enabled=TRUE)
          ORDER BY next_attempt_at, created_at FOR UPDATE SKIP LOCKED LIMIT $2)
        RETURNING id, organization_id AS "organizationId", member_id AS "memberId",
          event_id AS "eventId", event_type AS "eventType", channel, destination, status,
