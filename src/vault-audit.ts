@@ -300,9 +300,10 @@ export class VaultAuditIndexer {
     if (!Number.isInteger(maxPages) || maxPages < 1 || maxPages > 100) throw new Error("maxPages must be 1..100");
     this.inProgress = true;
     let indexed = 0, pages = 0;
-    let cursor = await this.store.getCursor(this.config.STELLOC_VAULT_CONTRACT_ID) ?? "";
+    let cursor = "";
     let lastLedger: number | undefined;
     try {
+      cursor = await this.store.getCursor(this.config.STELLOC_VAULT_CONTRACT_ID) ?? "";
       for (let pageNumber = 0; pageNumber < maxPages; pageNumber++) {
         const page = await this.source.getEvents(cursor
           ? { cursor }

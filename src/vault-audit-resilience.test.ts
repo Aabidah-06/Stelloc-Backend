@@ -55,10 +55,11 @@ test("failed page persistence does not advance the cursor", async () => {
   const store = new InMemoryVaultAuditStore();
   const before = await store.getCursor(config.STELLOC_VAULT_CONTRACT_ID);
   const indexer = new VaultAuditIndexer(config, {
-    ...store,
     getCursor: async () => before,
     savePage: async () => { throw new Error("storage down"); },
-  } as never, {
+    listAllocation: store.listAllocation.bind(store),
+    listPayment: store.listPayment.bind(store),
+  }, {
     getEvents: async () => ({ cursor: "next", events: [] }),
   });
   await assert.rejects(indexer.sync(), /storage down/);

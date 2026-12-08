@@ -256,7 +256,9 @@ export class WalletTransactionSubmissionService {
         404,
       );
     }
-    const confirmationState = await this.confirmationState(transactionHash);
+    const observedConfirmation = await this.confirmationState(transactionHash);
+    const confirmationState = record.confirmationState !== "pending"
+      ? record.confirmationState : observedConfirmation;
     if (confirmationState !== record.confirmationState) {
       await this.store.updateConfirmation(transactionHash, confirmationState);
       record.confirmationState = confirmationState;
