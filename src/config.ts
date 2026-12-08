@@ -92,13 +92,6 @@ export function readConfig(
     }
     if (
       parsed.data.NODE_ENV === "production" &&
-      !parsed.data.STELLOC_ACCESS_TOKENS
-    )
-      throw new ConfigurationError([
-        "STELLOC_ACCESS_TOKENS: is required in production for authenticated API access",
-      ]);
-    if (
-      parsed.data.NODE_ENV === "production" &&
       !parsed.data.STELLOC_ALLOWED_ORIGINS
     )
       throw new ConfigurationError([

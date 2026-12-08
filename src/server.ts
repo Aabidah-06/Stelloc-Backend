@@ -4,6 +4,11 @@ import { Pool } from "pg";
 
 import { ApprovalAuthorizationService } from "./approval-authorization.js";
 import { AccessControl } from "./access-control.js";
+import {
+  InMemoryWalletAuthStore,
+  PostgresWalletAuthStore,
+  WalletAuthService,
+} from "./wallet-auth.js";
 import { buildApp } from "./app.js";
 import { ConfigurationError, readConfig } from "./config.js";
 import {
@@ -42,6 +47,13 @@ async function start(): Promise<void> {
     const organizations = databasePool
       ? new PostgresOrganizationRepository(databasePool)
       : new OrganizationRepository();
+    const walletAuth = new WalletAuthService(
+      config,
+      organizations,
+      databasePool
+        ? new PostgresWalletAuthStore(databasePool)
+        : new InMemoryWalletAuthStore(),
+    );
     const operationalMonitor = new OperationalMonitor({
       alertSink: config.STELLOC_ALERT_WEBHOOK_URL
         ? createWebhookAlertSink(config.STELLOC_ALERT_WEBHOOK_URL)
@@ -54,9 +66,17 @@ async function start(): Promise<void> {
             await databasePool.query("SELECT 1");
           }
         : undefined,
-      accessControl: config.STELLOC_ACCESS_TOKENS
-        ? new AccessControl(config)
-        : undefined,
+      accessControl: new AccessControl(config, walletAuth),
+      walletAuth,
+      organizationStore: organizations,
+      vaultTenantAccess: async (organizationId, contractId) => {
+        if (!databasePool) return false;
+        const result = await databasePool.query(
+          "SELECT 1 FROM organization_vaults WHERE organization_id = $1 AND vault_contract_id = $2",
+          [organizationId, contractId],
+        );
+        return (result.rowCount ?? 0) > 0;
+      },
       approvalAuthorization: new ApprovalAuthorizationService(organizations),
       organizationAdministration: new OrganizationAdministrationService(
         organizations,
