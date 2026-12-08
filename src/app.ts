@@ -320,13 +320,13 @@ export function buildApp(
       unauthorized(reply, request, "AUTHORIZATION_UNAVAILABLE", "Role enforcement is not configured", 503);
       return false;
     }
-    const member = await store.getMember(principal.memberId);
+    const member = await store.getMember(principal.memberId, principal.organizationId);
     if (!member || member.organizationId !== principal.organizationId) {
       unauthorized(reply, request, "TENANT_SCOPE_FORBIDDEN", "Member does not belong to this tenant");
       return false;
     }
     for (const role of roles) {
-      if (await store.hasRole(principal.memberId, role)) return true;
+      if (await store.hasRole(principal.memberId, role, principal.organizationId)) return true;
     }
     unauthorized(reply, request, "ROLE_FORBIDDEN", "This role cannot perform the requested action");
     return false;
@@ -562,7 +562,7 @@ export function buildApp(
     if (!(await requireRoles(request, reply, roles))) return;
     if (!(await requireVault(request, reply))) return;
     const principal = principals.get(request)!;
-    const member = await dependencies.organizationStore!.getMember(principal.memberId);
+    const member = await dependencies.organizationStore!.getMember(principal.memberId, principal.organizationId);
     if (member?.stellarAddress !== parsed.data.sourceAccount)
       return unauthorized(reply, request, "SOURCE_WALLET_MISMATCH", "Source wallet must belong to the caller");
     try {
@@ -609,11 +609,19 @@ export function buildApp(
     }
     if (!(await requireRoles(request, reply, ["organization_admin", "allocation_owner", "approver", "requester"]))) return;
     if (!(await requireVault(request, reply))) return;
+    const principal = principals.get(request)!;
+    const member = await dependencies.organizationStore!.getMember(
+      principal.memberId,
+      principal.organizationId,
+    );
+    if (!member)
+      return unauthorized(reply, request, "TENANT_SCOPE_FORBIDDEN", "Caller is not an organization member");
     try {
       return await dependencies.walletTransactionSubmission.submit(
         parsed.data.signedTransactionXdr,
         idempotencyKey.data,
-        principals.get(request)!.organizationId,
+        principal.organizationId,
+        member.stellarAddress,
       );
     } catch (error) {
       if (error instanceof WalletTransactionSubmissionError) {

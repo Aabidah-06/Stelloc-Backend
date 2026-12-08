@@ -1,4 +1,4 @@
-import { TransactionBuilder, rpc } from "@stellar/stellar-sdk";
+import { Keypair, TransactionBuilder, rpc } from "@stellar/stellar-sdk";
 import type { Pool } from "pg";
 
 import type { AppConfig } from "./config.js";
@@ -148,6 +148,7 @@ export class WalletTransactionSubmissionService {
     signedTransactionXdr: string,
     idempotencyKey: string,
     organizationId?: string,
+    signerAddress?: string,
   ): Promise<SubmittedWalletTransaction> {
     let transaction: ReturnType<typeof TransactionBuilder.fromXDR>;
     try {
@@ -161,6 +162,27 @@ export class WalletTransactionSubmissionService {
         "signedTransactionXdr must be a valid Stellar transaction envelope",
         400,
       );
+    }
+
+    if (signerAddress) {
+      let signedByCaller = false;
+      try {
+        const signer = Keypair.fromPublicKey(signerAddress);
+        signedByCaller = transaction.signatures.some((signature) =>
+          signer.verify(
+            Buffer.from(transaction.hash()),
+            Buffer.from(signature.signature()),
+          ),
+        );
+      } catch {
+        signedByCaller = false;
+      }
+      if (!signedByCaller)
+        throw new WalletTransactionSubmissionError(
+          "CALLER_SIGNATURE_REQUIRED",
+          "The authenticated wallet must sign the submitted transaction",
+          403,
+        );
     }
 
     if (transaction.signatures.length === 0) {

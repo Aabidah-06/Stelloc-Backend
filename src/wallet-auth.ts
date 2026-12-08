@@ -137,7 +137,7 @@ export class WalletAuthService {
   ) {}
 
   async challenge(organizationId: string, memberId: string) {
-    const member = await this.organizations.getMember(memberId);
+    const member = await this.organizations.getMember(memberId, organizationId);
     if (!member || member.organizationId !== organizationId)
       throw new WalletAuthError("INVALID_WALLET_IDENTITY", "Wallet identity is not registered", 403);
     try {
@@ -193,7 +193,7 @@ export class WalletAuthService {
     if (!verified)
       throw new WalletAuthError("INVALID_WALLET_SIGNATURE", "Signature verification failed");
 
-    const member = await this.organizations.getMember(challenge.memberId);
+    const member = await this.organizations.getMember(challenge.memberId, challenge.organizationId);
     if (
       !member ||
       member.organizationId !== challenge.organizationId ||
@@ -221,7 +221,7 @@ export class WalletAuthService {
     if (!token || token.length > 512) return undefined;
     const session = await this.store.getSession(digest(token));
     if (!session) return undefined;
-    const member = await this.organizations.getMember(session.memberId);
+    const member = await this.organizations.getMember(session.memberId, session.organizationId);
     if (!member || member.organizationId !== session.organizationId) return undefined;
     return { organizationId: session.organizationId, memberId: session.memberId };
   }

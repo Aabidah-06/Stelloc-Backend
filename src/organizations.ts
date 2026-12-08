@@ -31,8 +31,8 @@ export interface ApprovalAuthority {
 }
 
 export interface OrganizationStore {
-  getMember(memberId: string): Promise<Member | undefined>;
-  hasRole(memberId: string, role: MemberRole): Promise<boolean>;
+  getMember(memberId: string, organizationId?: string): Promise<Member | undefined>;
+  hasRole(memberId: string, role: MemberRole, organizationId?: string): Promise<boolean>;
   hasActiveApprovalAuthority(input: {
     organizationId: string;
     memberId: string;
@@ -136,11 +136,20 @@ export class OrganizationRepository implements OrganizationAdministrationStore {
     return this.administrationEvents;
   }
 
-  public async getMember(memberId: string): Promise<Member | undefined> {
-    return this.members.get(memberId);
+  public async getMember(
+    memberId: string,
+    organizationId?: string,
+  ): Promise<Member | undefined> {
+    const member = this.members.get(memberId);
+    return member && (!organizationId || member.organizationId === organizationId)
+      ? member
+      : undefined;
   }
 
-  public async hasRole(memberId: string, role: MemberRole): Promise<boolean> {
+  public async hasRole(memberId: string, role: MemberRole, organizationId?: string): Promise<boolean> {
+    const member = this.members.get(memberId);
+    if (!member || (organizationId && member.organizationId !== organizationId))
+      return false;
     return this.roles.get(memberId)?.has(role) ?? false;
   }
 
@@ -171,19 +180,21 @@ export class OrganizationRepository implements OrganizationAdministrationStore {
 
 export class PostgresOrganizationRepository implements OrganizationAdministrationStore {
   public constructor(private readonly pool: import("pg").Pool) {}
-  public async getMember(memberId: string): Promise<Member | undefined> {
+  public async getMember(memberId: string, organizationId?: string): Promise<Member | undefined> {
     const result = await this.pool.query<Member>(
-      `SELECT id, organization_id AS "organizationId", stellar_address AS "stellarAddress", display_name AS "displayName" FROM members WHERE id = $1`,
-      [memberId],
+      `SELECT id, organization_id AS "organizationId", stellar_address AS "stellarAddress",
+         display_name AS "displayName" FROM members
+       WHERE id = $1${organizationId ? " AND organization_id = $2" : ""}`,
+      organizationId ? [memberId, organizationId] : [memberId],
     );
     return result.rows[0];
   }
-  public async hasRole(memberId: string, role: MemberRole): Promise<boolean> {
+  public async hasRole(memberId: string, role: MemberRole, organizationId?: string): Promise<boolean> {
     const result = await this.pool.query(
       `SELECT 1 FROM member_roles r JOIN members m
         ON r.member_id = m.id AND r.organization_id = m.organization_id
-        WHERE r.member_id = $1 AND r.role = $2`,
-      [memberId, role],
+        WHERE r.member_id = $1 AND r.role = $2${organizationId ? " AND r.organization_id = $3" : ""}`,
+      organizationId ? [memberId, role, organizationId] : [memberId, role],
     );
     return (result.rowCount ?? 0) > 0;
   }
