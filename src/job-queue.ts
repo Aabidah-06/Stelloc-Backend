@@ -108,11 +108,15 @@ export class PostgresJobStore implements JobStore {
     return result.rows[0] ? this.map(result.rows[0]) : undefined;
   }
   async claim() {
+    // Exhausted leases are dead-lettered without running the handler again.
+    await this.pool.query(
+      "UPDATE background_jobs SET status = 'dead', locked_until = NULL, error_code = 'WORKER_LEASE_EXPIRED', updated_at = NOW() WHERE status = 'running' AND locked_until <= NOW() AND attempts >= max_attempts",
+    );
     const result = await this.pool.query(
       `WITH candidate AS (
          SELECT id FROM background_jobs
          WHERE (status = 'pending' AND available_at <= NOW())
-            OR (status = 'running' AND locked_until <= NOW())
+            OR (status = 'running' AND locked_until <= NOW() AND attempts < max_attempts)
          ORDER BY available_at, id FOR UPDATE SKIP LOCKED LIMIT 1
        ) UPDATE background_jobs AS job SET status = 'running', attempts = job.attempts + 1,
          locked_until = NOW() + INTERVAL '5 minutes', updated_at = NOW()
