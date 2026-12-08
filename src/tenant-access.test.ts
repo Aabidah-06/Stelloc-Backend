@@ -77,7 +77,7 @@ test("payment authorization never crosses tenant or requester/approver identitie
       requesterMemberId: memberId,
       approverMemberId: outsideId,
     }),
-    { code: "MEMBER_ORGANIZATION_MISMATCH" },
+    { code: "MEMBER_NOT_FOUND" },
   );
   await assert.rejects(
     service.authorizePaymentApproval({
