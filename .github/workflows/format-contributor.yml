@@ -18,12 +18,12 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npx prettier --write src db/migrations .github/workflows/ci.yml package.json
+      - run: npx prettier --write src db/migrations .github/workflows/ci.yml package.json README.md docs/security-workflows.md
       - name: Commit formatting on contributor branch
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add src db/migrations .github/workflows/ci.yml package.json
+          git add src db/migrations .github/workflows/ci.yml package.json README.md docs/security-workflows.md
           if ! git diff --cached --quiet; then
             git commit -m "style: format security workflow implementation"
             git push origin HEAD:feat/issues-36-40-security-idempotency-jobs

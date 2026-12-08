@@ -42,6 +42,19 @@ const transaction = z
   })
   .strict();
 const contracts: Record<string, z.ZodTypeAny> = {
+  "GET /health": z.object({
+    status: z.literal("ok"), service: z.literal("stelloc-backend"),
+    environment: z.enum(["test", "development", "production"]),
+  }).strict(),
+  "GET /ready": z.object({ status: z.literal("ready"), service: z.literal("stelloc-backend") }).strict(),
+  "GET /policy": z.object({
+    networkMode: z.enum(["testnet", "mainnet"]), mainnetEnabled: z.boolean(),
+    status: z.string(), custodyModel: z.string(), jurisdictions: z.array(z.string()),
+    organizationTypes: z.array(z.string()), supportedTokenContractIds: z.array(z.string()),
+    recordRetentionDays: z.number().nullable(), termsUrl: z.string().nullable(),
+    privacyUrl: z.string().nullable(),
+  }).passthrough(),
+  "GET /release": z.object({ status: z.string(), releaseId: z.string().nullable(), approved: z.boolean() }).passthrough(),
   "POST /v1/organization/connection-codes": z
     .object({
       id: uuid,
@@ -126,7 +139,7 @@ export function validateResponseForMethod(
   status: number,
   payload: unknown,
 ): void {
-  if (status === 204) return;
+  if (status === 204 || (route === "/ready" && status === 503)) return;
   const schema =
     status >= 400 ? errorSchema : contracts[method.toUpperCase() + " " + route];
   if (!schema || !schema.safeParse(payload).success)

@@ -216,6 +216,13 @@ export function buildApp(
         .send();
     if (!request.url.startsWith("/v1/")) return;
     const category = classifyRequest(request.method, request.url);
+    const contentLength = Number(request.headers["content-length"] ?? 0);
+    const bodyCap = category === "connection-redeem" || category === "connection-admin"
+      ? 2_048 : category === "financial" ? 100_000 : 16_384;
+    if (request.method !== "GET" && contentLength > bodyCap)
+      return reply.status(413).send({
+        error: { code: "BODY_TOO_LARGE", message: "Request body exceeds this endpoint's size limit", requestId: request.id },
+      });
     const budget = rateBudget(category, config.STELLOC_RATE_LIMIT_MAX);
     // Do not trust arbitrary X-Forwarded-For values for actor identity.
     const principal = (() => {
@@ -322,7 +329,8 @@ export function buildApp(
       });
   });
   app.addHook("preSerialization", async (request, reply, payload) => {
-    if (!request.url.startsWith("/v1/")) return payload;
+    if (!request.url.startsWith("/v1/") &&
+      !["/health", "/ready", "/policy", "/release"].includes(request.url)) return payload;
     try {
       validateResponseForMethod(
         request.method,

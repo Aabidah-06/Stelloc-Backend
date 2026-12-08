@@ -165,6 +165,18 @@ test("non-admin cannot issue codes and badly formed data is rejected before serv
     await app.close();
   }
 });
+test("connection-code endpoint rejects oversized bodies before service logic", async () => {
+  const app = buildApp(config);
+  try {
+    const result = await app.inject({
+      method: "POST",
+      url: "/v1/organization/connection-codes/redeem",
+      payload: { code: "x".repeat(4096), targetMemberId: member },
+    });
+    assert.equal(result.statusCode, 413);
+    assert.equal(result.json().error.code, "BODY_TOO_LARGE");
+  } finally { await app.close(); }
+});
 test("rate classes have tighter budgets for credential redemption, plus safe retry guidance and metrics", async () => {
   assert.equal(
     classifyRequest("POST", "/v1/organization/connection-codes/redeem"),
