@@ -175,7 +175,7 @@ export class WalletTransactionSubmissionService {
         signedByCaller = transaction.signatures.some((signature) =>
           signer.verify(
             Buffer.from(transaction.hash()),
-            Buffer.from(signature.signature),
+            Buffer.from(signature.signature.toXDR()),
           ),
         );
       } catch {
