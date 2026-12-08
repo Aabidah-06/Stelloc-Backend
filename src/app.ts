@@ -8,6 +8,11 @@ import { z } from "zod";
 import { AccessControl, AccessControlError } from "./access-control.js";
 import { OrganizationAdministrationService } from "./organization-administration.js";
 import { OrganizationError, memberRoles } from "./organizations.js";
+import { ConnectionCodeError, ConnectionCodeService } from "./connection-codes.js";
+import { FinancialIdempotencyService, IdempotencyError, tenantSubmissionKey } from "./financial-idempotency.js";
+import { JobQueue } from "./job-queue.js";
+import { MemoryRateLimitStore, classifyRequest, rateBudget, type RateLimitStore } from "./rate-limit.js";
+import { validateResponseForMethod } from "./response-contracts.js";
 
 import {
   ApprovalAuthorizationService,
@@ -34,7 +39,7 @@ const paymentApprovalAuthorizationSchema = z.object({
   allocationId: z.string().regex(/^\d+$/),
   requesterMemberId: z.string().uuid(),
   approverMemberId: z.string().uuid(),
-});
+}).strict();
 
 const positiveInteger = z.string().regex(/^\d+$/);
 const positiveAmount = z.string().regex(/^[1-9]\d*$/);
@@ -120,6 +125,11 @@ export interface AppDependencies {
   organizationAdministration?: OrganizationAdministrationService;
   readiness?: () => Promise<void>;
   operationalMonitor?: OperationalMonitor;
+  connectionCodes?: ConnectionCodeService;
+  financialIdempotency?: FinancialIdempotencyService;
+  jobs?: JobQueue;
+  rateLimitStore?: RateLimitStore;
+  isOrganizationAdmin?: (organizationId: string, memberId: string) => Promise<boolean>;
 }
 
 export function buildApp(
@@ -138,6 +148,7 @@ export function buildApp(
           "req.body.signedTransactionXdr",
           "req.body.token",
           "req.body.secret",
+          "req.body.code",
           "req.body.secretKey",
           "req.body.privateKey",
         ],
@@ -151,7 +162,8 @@ export function buildApp(
       .map((value) => value.trim())
       .filter(Boolean),
   );
-  const rateWindows = new Map<string, { count: number; startedAt: number }>();
+  const rateLimiter = dependencies.rateLimitStore ?? new MemoryRateLimitStore();
+  const accessControl = dependencies.accessControl;
   const operationalMonitor =
     dependencies.operationalMonitor ?? new OperationalMonitor();
   app.addHook("onRequest", async (request, reply) => {
@@ -186,25 +198,33 @@ export function buildApp(
         .header("Access-Control-Max-Age", "600")
         .send();
     if (!request.url.startsWith("/v1/")) return;
-    const now = Date.now();
-    const current = rateWindows.get(request.ip);
-    const window =
-      !current || now - current.startedAt >= 60_000
-        ? { count: 0, startedAt: now }
-        : current;
-    window.count += 1;
-    rateWindows.set(request.ip, window);
-    if (window.count > (config.STELLOC_RATE_LIMIT_MAX ?? 120))
-      return reply
-        .status(429)
-        .header("Retry-After", "60")
-        .send({
-          error: {
-            code: "RATE_LIMITED",
-            message: "Too many requests",
-            requestId: request.id,
-          },
+    const category = classifyRequest(request.method, request.url);
+    const budget = rateBudget(category, config.STELLOC_RATE_LIMIT_MAX);
+    // Do not trust arbitrary X-Forwarded-For values for actor identity.
+    const principal = (() => {
+      if (!accessControl || category === "connection-redeem") return undefined;
+      try { return accessControl.authenticate(
+        request.headers.authorization,
+        request.headers["x-stelloc-organization-id"] as string | undefined,
+      ); } catch { return undefined; }
+    })();
+    const endpoint = request.url.split("?")[0];
+    const buckets = [
+      { key: "ip|" + request.ip + "|" + category + "|" + endpoint, maximum: budget },
+      ...(principal ? [{
+        key: "actor|" + principal.organizationId + "|" + principal.memberId + "|" + category,
+        maximum: budget,
+      }] : []),
+    ];
+    for (const bucket of buckets) {
+      const result = await rateLimiter.consume(bucket.key, bucket.maximum, 60_000);
+      if (!result.allowed) {
+        operationalMonitor.recordAbuse(category, "rate_limited");
+        return reply.status(429).header("Retry-After", String(result.retryAfter)).send({
+          error: { code: "RATE_LIMITED", message: "Too many requests; retry after the indicated delay", requestId: request.id },
         });
+      }
+    }
   });
   app.addHook("onResponse", async (request, reply) => {
     operationalMonitor.recordHttpResponse(
@@ -213,10 +233,10 @@ export function buildApp(
       reply.statusCode,
     );
   });
-  const accessControl = dependencies.accessControl;
   if (accessControl)
     app.addHook("onRequest", async (request, reply) => {
-      if (!request.url.startsWith("/v1/")) return;
+      if (!request.url.startsWith("/v1/") ||
+        (request.method === "POST" && request.url.split("?")[0] === "/v1/organization/connection-codes/redeem")) return;
       try {
         accessControl.authenticate(
           request.headers.authorization,
@@ -237,6 +257,47 @@ export function buildApp(
       }
     });
 
+  app.addHook("preValidation", async (request, reply) => {
+    if (request.url.startsWith("/v1/") && typeof request.query === "object" &&
+      request.query !== null && Object.keys(request.query).length > 0)
+      return reply.status(400).send({
+        error: { code: "INVALID_REQUEST", message: "Unexpected query parameters", requestId: request.id },
+      });
+  });
+  app.addHook("preSerialization", async (request, reply, payload) => {
+    if (!request.url.startsWith("/v1/")) return payload;
+    try {
+      validateResponseForMethod(request.method, request.routeOptions.url ?? "", reply.statusCode, payload);
+    } catch {
+      request.log.error("API response contract violation");
+      reply.status(500);
+      return { error: { code: "RESPONSE_CONTRACT_VIOLATION", message: "An unexpected error occurred", requestId: request.id } };
+    }
+    return payload;
+  });
+  const requirePrincipal = (request: FastifyRequest) => {
+    if (!accessControl)
+      throw new ConnectionCodeError("AUTHENTICATION_REQUIRED", "Authentication is unavailable", 503);
+    return accessControl.authenticate(
+      request.headers.authorization,
+      request.headers["x-stelloc-organization-id"] as string | undefined,
+    );
+  };
+  const withFinancialIdempotency = async <T>(
+    request: FastifyRequest, action: string, payload: unknown,
+    operation: (tenantKey: string) => Promise<T>,
+  ): Promise<T> => {
+    if (!dependencies.financialIdempotency || !accessControl)
+      return operation(String(request.headers["idempotency-key"] ?? ""));
+    const key = idempotencyKeySchema.safeParse(request.headers["idempotency-key"]);
+    if (!key.success) throw new IdempotencyError(
+      "IDEMPOTENCY_KEY_REQUIRED", "A valid UUID Idempotency-Key header is required", 400);
+    const principal = requirePrincipal(request);
+    return dependencies.financialIdempotency.run(
+      principal.organizationId, action, key.data, payload,
+      () => operation(tenantSubmissionKey(principal.organizationId, key.data)),
+    );
+  };
   app.get("/health", async () => ({
     status: "ok",
     service: "stelloc-backend",
@@ -306,6 +367,36 @@ export function buildApp(
       throw error;
     }
   };
+  const codeIssueSchema = z.object({
+    targetMemberId: z.string().uuid(),
+    ttlMinutes: z.number().int().min(5).max(60).default(15),
+  }).strict();
+  const codeRedeemSchema = z.object({
+    code: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+    targetMemberId: z.string().uuid(),
+  }).strict();
+  app.post("/v1/organization/connection-codes", async (request, reply) => {
+    const parsed = codeIssueSchema.safeParse(request.body);
+    if (!parsed.success) return reply.status(400).send({ error: { code: "INVALID_REQUEST", message: "Invalid connection-code request", requestId: request.id } });
+    if (!dependencies.connectionCodes) return reply.status(503).send({ error: { code: "CONNECTION_CODES_UNAVAILABLE", message: "Connection-code service unavailable", requestId: request.id } });
+    const result = await dependencies.connectionCodes.issue(requirePrincipal(request), parsed.data.targetMemberId, parsed.data.ttlMinutes);
+    reply.header("Cache-Control", "no-store");
+    return reply.status(201).send(result);
+  });
+  app.post("/v1/organization/connection-codes/redeem", async (request, reply) => {
+    const parsed = codeRedeemSchema.safeParse(request.body);
+    if (!parsed.success) return reply.status(400).send({ error: { code: "INVALID_REQUEST", message: "Invalid connection-code request", requestId: request.id } });
+    if (!dependencies.connectionCodes) return reply.status(503).send({ error: { code: "CONNECTION_CODES_UNAVAILABLE", message: "Connection-code service unavailable", requestId: request.id } });
+    reply.header("Cache-Control", "no-store");
+    return dependencies.connectionCodes.redeem(parsed.data.code, parsed.data.targetMemberId);
+  });
+  app.post("/v1/organization/connection-codes/:id/revoke", async (request, reply) => {
+    const parsed = z.object({ id: z.string().uuid() }).strict().safeParse(request.params);
+    if (!parsed.success) return reply.status(400).send({ error: { code: "INVALID_REQUEST", message: "Invalid connection-code identifier", requestId: request.id } });
+    if (!dependencies.connectionCodes) return reply.status(503).send({ error: { code: "CONNECTION_CODES_UNAVAILABLE", message: "Connection-code service unavailable", requestId: request.id } });
+    await dependencies.connectionCodes.revoke(requirePrincipal(request), parsed.data.id);
+    return { revoked: true };
+  });
   app.post("/v1/organization/members", async (request, reply) => {
     const input = memberSchema.safeParse(request.body);
     const principal = await admin(request, reply);
@@ -421,10 +512,10 @@ export function buildApp(
     }
 
     try {
-      await dependencies.approvalAuthorization.authorizePaymentApproval(
-        parsed.data,
-      );
-      return { authorized: true };
+      return await withFinancialIdempotency(request, "authorize-payment", parsed.data, async () => {
+        await dependencies.approvalAuthorization!.authorizePaymentApproval(parsed.data);
+        return { authorized: true };
+      });
     } catch (error) {
       if (isApprovalAuthorizationError(error)) {
         return reply.status(403).send({
@@ -461,9 +552,8 @@ export function buildApp(
     }
 
     try {
-      return await dependencies.vaultTransactions.prepare(
-        parsed.data as VaultTransactionRequest,
-      );
+      return await withFinancialIdempotency(request, "prepare-" + parsed.data.action, parsed.data, async () =>
+        dependencies.vaultTransactions!.prepare(parsed.data as VaultTransactionRequest));
     } catch (error) {
       if (error instanceof VaultTransactionError) {
         return reply.status(error.statusCode).send({
@@ -503,10 +593,8 @@ export function buildApp(
       });
     }
     try {
-      return await dependencies.walletTransactionSubmission.submit(
-        parsed.data.signedTransactionXdr,
-        idempotencyKey.data,
-      );
+      return await withFinancialIdempotency(request, "submit-signed-transaction", parsed.data, async (tenantKey) =>
+        dependencies.walletTransactionSubmission!.submit(parsed.data.signedTransactionXdr, tenantKey || idempotencyKey.data));
     } catch (error) {
       if (error instanceof WalletTransactionSubmissionError) {
         return reply.status(error.statusCode).send({
@@ -565,6 +653,13 @@ export function buildApp(
   );
 
   app.post("/v1/audit/index", async (request, reply) => {
+    const parsed = z.object({}).strict().safeParse(request.body ?? {});
+    if (!parsed.success) return reply.status(400).send({ error: { code: "INVALID_REQUEST", message: "Indexing request must be empty", requestId: request.id } });
+    if (dependencies.jobs && dependencies.vaultAuditIndexer) {
+      const principal = requirePrincipal(request);
+      const queued = await dependencies.jobs.enqueue(principal.organizationId, { type: "audit-index", payload: {} });
+      return reply.status(202).send(queued);
+    }
     if (!dependencies.vaultAuditIndexer) {
       return reply.status(503).send({
         error: {
@@ -656,13 +751,19 @@ export function buildApp(
     reply.status(404).send({
       error: {
         code: "NOT_FOUND",
-        message: `Route ${request.method} ${request.url} does not exist`,
+        message: "Route not found",
         requestId: request.id,
       },
     }),
   );
 
   app.setErrorHandler((error, request, reply) => {
+    if (error instanceof ConnectionCodeError || error instanceof IdempotencyError || error instanceof AccessControlError) {
+      const statusCode = error instanceof AccessControlError ? 401 : error.statusCode;
+      return reply.status(statusCode).send({
+        error: { code: error.code, message: error.message, requestId: request.id },
+      });
+    }
     request.log.error(error, "Unhandled API error");
     const fastifyError = error as FastifyError;
     const statusCode =
@@ -674,9 +775,9 @@ export function buildApp(
       error: {
         code: statusCode === 500 ? "INTERNAL_ERROR" : "REQUEST_ERROR",
         message:
-          statusCode === 500
-            ? "An unexpected error occurred"
-            : fastifyError.message,
+          statusCode === 500 ? "An unexpected error occurred" :
+          statusCode === 413 ? "Request body is too large" :
+          statusCode === 400 ? "Malformed request" : "Request could not be processed",
         requestId: request.id,
       },
     });
