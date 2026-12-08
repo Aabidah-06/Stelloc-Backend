@@ -177,6 +177,12 @@ export class WalletTransactionSubmissionService {
     }
 
     const transactionHash = Buffer.from(transaction.hash()).toString("hex");
+    const previous = await this.lifecycle?.get(transactionHash);
+    if (previous?.organizationId && organizationId &&
+        previous.organizationId !== organizationId)
+      throw new WalletTransactionSubmissionError("TENANT_SCOPE_FORBIDDEN",
+        "The transaction is not part of this organization", 403);
+
     const existing = await this.store.get(idempotencyKey);
     if (existing) {
       if (existing.transactionHash !== transactionHash) {

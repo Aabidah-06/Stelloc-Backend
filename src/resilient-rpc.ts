@@ -143,6 +143,8 @@ export class ResilientRpc {
         throw new Error("Invalid Stellar submission response");
       if (response.hash.toLowerCase() !== Buffer.from(transaction.hash()).toString("hex"))
         throw new Error("RPC response hash does not match the signed transaction");
+      if (!["PENDING", "DUPLICATE", "ERROR", "TRY_AGAIN_LATER"].includes(response.status))
+        throw new Error("Unexpected Stellar submission status");
       state.failures = 0;
       state.blockedUntil = 0;
       return response;

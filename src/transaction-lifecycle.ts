@@ -58,7 +58,7 @@ export class PostgresTransactionLifecycleStore implements TransactionLifecycleSt
        SET stage = $2, stage_rank = $3, receipt_url = COALESCE($4, receipt_url),
            confirmed_ledger = COALESCE($5, confirmed_ledger),
            expires_at = COALESCE($6, expires_at), updated_at = NOW()
-       WHERE transaction_hash = $1 AND (stage_rank < $3 OR stage = $2)`,
+       WHERE transaction_hash = $1 AND (stage_rank < $3 OR stage = $2) AND (stage NOT IN ('confirmed','failed','expired') OR stage = $2)`,
       [hash, stage, rank[stage], receiptUrl ?? null, ledger ?? null, expiresAt ?? null],
     );
   }
