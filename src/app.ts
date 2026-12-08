@@ -229,10 +229,9 @@ export function buildApp(
         return undefined;
       }
     })();
-    const endpoint = request.url.split("?")[0];
     const buckets = [
       {
-        key: "ip|" + request.ip + "|" + category + "|" + endpoint,
+        key: "ip|" + request.ip + "|" + category,
         maximum: budget,
       },
       ...(principal
