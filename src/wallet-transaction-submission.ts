@@ -222,6 +222,12 @@ export class WalletTransactionSubmissionService {
     let submitted: Awaited<ReturnType<SorobanSubmissionClient["sendTransaction"]>>;
     try {
       submitted = await this.soroban.sendTransaction(transaction);
+      if (submitted.status === "ERROR") {
+        await this.lifecycle?.advance(transactionHash, "failed");
+        const rejected = { ...reserved, submissionStatus: "ERROR", confirmationState: "failed" as const, lifecycleStage: "failed" as const };
+        await this.store.save(rejected);
+        return rejected;
+      }
     } catch {
       // Submission outcome is unknown: do not automatically replay the envelope.
       await this.lifecycle?.advance(transactionHash, "submitted");
