@@ -108,9 +108,16 @@ test("secure connection codes are hashed, scoped, single-use, expiring, auditabl
     });
     assert.equal(replay.statusCode, 403);
     assert.equal(replay.json().error.code, "CONNECTION_CODE_INVALID");
+    const revokeRedeemed = await app.inject({
+      method: "POST",
+      url: "/v1/organization/connection-codes/" + issued.id + "/revoke",
+      headers: adminHeaders,
+      payload: {},
+    });
+    assert.equal(revokeRedeemed.statusCode, 200);
     assert.deepEqual(
       f.codes.events.map((x) => x.type),
-      ["issued", "redeemed"],
+      ["issued", "redeemed", "revoked"],
     );
     const other = await app.inject({
       method: "POST",

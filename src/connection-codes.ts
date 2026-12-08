@@ -55,8 +55,7 @@ export class InMemoryConnectionCodeStore implements ConnectionCodeStore {
       !record ||
       record.targetMemberId !== targetMemberId ||
       record.expiresAt.getTime() <= Date.now() ||
-      record.revokedAt ||
-      record.redeemedAt
+      record.revokedAt
     )
       return undefined;
     record.redeemedAt = new Date();
@@ -155,7 +154,7 @@ export class PostgresConnectionCodeStore implements ConnectionCodeStore {
       await client.query("BEGIN");
       const result = await client.query(
         `UPDATE organization_connection_codes SET revoked_at = NOW()
-         WHERE id = $1 AND organization_id = $2 AND revoked_at IS NULL AND redeemed_at IS NULL
+         WHERE id = $1 AND organization_id = $2 AND revoked_at IS NULL
          RETURNING id`,
         [id, organizationId],
       );
