@@ -5,9 +5,10 @@ import Fastify, {
   type FastifyRequest,
 } from "fastify";
 import { z } from "zod";
-import { AccessControl, AccessControlError } from "./access-control.js";
+import { AccessControl, AccessControlError, type AuthenticatedPrincipal } from "./access-control.js";
+import { WalletAuthError, type WalletAuthService } from "./wallet-auth.js";
 import { OrganizationAdministrationService } from "./organization-administration.js";
-import { OrganizationError, memberRoles } from "./organizations.js";
+import { OrganizationError, memberRoles, type MemberRole, type OrganizationStore } from "./organizations.js";
 
 import {
   ApprovalAuthorizationService,
@@ -117,6 +118,9 @@ export interface AppDependencies {
   vaultAuditIndexer?: VaultAuditIndexer;
   vaultAuditStore?: VaultAuditStore;
   accessControl?: AccessControl;
+  walletAuth?: WalletAuthService;
+  organizationStore?: OrganizationStore;
+  vaultTenantAccess?: (organizationId: string, vaultContractId: string) => Promise<boolean>;
   organizationAdministration?: OrganizationAdministrationService;
   readiness?: () => Promise<void>;
   operationalMonitor?: OperationalMonitor;
@@ -136,6 +140,8 @@ export function buildApp(
           "req.headers.x-stelloc-organization-id",
           "req.headers.idempotency-key",
           "req.body.signedTransactionXdr",
+          "req.body.signature",
+          "req.body.accessToken",
           "req.body.token",
           "req.body.secret",
           "req.body.secretKey",
@@ -213,29 +219,30 @@ export function buildApp(
       reply.statusCode,
     );
   });
-  const accessControl = dependencies.accessControl;
-  if (accessControl)
-    app.addHook("onRequest", async (request, reply) => {
-      if (!request.url.startsWith("/v1/")) return;
-      try {
-        accessControl.authenticate(
-          request.headers.authorization,
-          request.headers["x-stelloc-organization-id"] as string | undefined,
-        );
-      } catch (error) {
-        if (error instanceof AccessControlError)
-          return reply
-            .status(error.code === "TENANT_SCOPE_FORBIDDEN" ? 403 : 401)
-            .send({
-              error: {
-                code: error.code,
-                message: error.message,
-                requestId: request.id,
-              },
-            });
-        throw error;
-      }
-    });
+  const accessControl =
+    dependencies.accessControl ?? new AccessControl(config, dependencies.walletAuth);
+  const principals = new WeakMap<FastifyRequest, AuthenticatedPrincipal>();
+  app.addHook("onRequest", async (request, reply) => {
+    if (!request.url.startsWith("/v1/") || request.method === "OPTIONS") return;
+    const path = request.url.split("?")[0];
+    if (
+      request.method === "POST" &&
+      (path === "/v1/auth/challenge" || path === "/v1/auth/sessions")
+    ) return;
+    try {
+      const principal = await accessControl.authenticate(
+        request.headers.authorization,
+        request.headers["x-stelloc-organization-id"] as string | undefined,
+      );
+      principals.set(request, principal);
+    } catch (error) {
+      if (error instanceof AccessControlError)
+        return reply.status(error.code === "TENANT_SCOPE_FORBIDDEN" ? 403 : 401).send({
+          error: { code: error.code, message: error.message, requestId: request.id },
+        });
+      throw error;
+    }
+  });
 
   app.get("/health", async () => ({
     status: "ok",
@@ -284,28 +291,100 @@ export function buildApp(
       .type("text/plain; version=0.0.4; charset=utf-8")
       .send(operationalMonitor.renderPrometheus());
   });
-  const admin = async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!accessControl || !dependencies.organizationAdministration)
-      return undefined;
-    try {
-      return accessControl.authenticate(
-        request.headers.authorization,
-        request.headers["x-stelloc-organization-id"] as string | undefined,
-      );
-    } catch (error) {
-      if (error instanceof AccessControlError) {
-        reply.status(401).send({
-          error: {
-            code: error.code,
-            message: error.message,
-            requestId: request.id,
-          },
-        });
-        return undefined;
-      }
-      throw error;
+  const unauthorized = (reply: FastifyReply, request: FastifyRequest, code: string, message: string, status = 403) =>
+    reply.status(status).send({
+      error: { code, message, requestId: request.id },
+    });
+
+  const requireRoles = async (
+    request: FastifyRequest,
+    reply: FastifyReply,
+    roles: readonly MemberRole[],
+  ): Promise<boolean> => {
+    const principal = principals.get(request);
+    if (!principal) {
+      unauthorized(reply, request, "AUTHENTICATION_REQUIRED", "Authentication is required", 401);
+      return false;
     }
+    const store = dependencies.organizationStore;
+    if (!store) {
+      unauthorized(reply, request, "AUTHORIZATION_UNAVAILABLE", "Role enforcement is not configured", 503);
+      return false;
+    }
+    const member = await store.getMember(principal.memberId);
+    if (!member || member.organizationId !== principal.organizationId) {
+      unauthorized(reply, request, "TENANT_SCOPE_FORBIDDEN", "Member does not belong to this tenant");
+      return false;
+    }
+    for (const role of roles) {
+      if (await store.hasRole(principal.memberId, role)) return true;
+    }
+    unauthorized(reply, request, "ROLE_FORBIDDEN", "This role cannot perform the requested action");
+    return false;
   };
+
+  const requireVault = async (request: FastifyRequest, reply: FastifyReply): Promise<boolean> => {
+    const principal = principals.get(request);
+    if (!principal || !dependencies.vaultTenantAccess ||
+        !(await dependencies.vaultTenantAccess(principal.organizationId, config.STELLOC_VAULT_CONTRACT_ID))) {
+      unauthorized(reply, request, "VAULT_TENANT_FORBIDDEN", "Vault is not assigned to this organization");
+      return false;
+    }
+    return true;
+  };
+
+  const admin = async (request: FastifyRequest, reply: FastifyReply) => {
+    if (!dependencies.organizationAdministration) {
+      unauthorized(reply, request, "ADMINISTRATION_UNAVAILABLE", "Organization administration is not configured", 503);
+      return undefined;
+    }
+    return principals.get(request);
+  };
+
+  const authError = (error: unknown, request: FastifyRequest, reply: FastifyReply) => {
+    if (error instanceof WalletAuthError)
+      return unauthorized(reply, request, error.code, error.message, error.statusCode);
+    throw error;
+  };
+
+  const challengeSchema = z.object({
+    organizationId: z.string().uuid(),
+    memberId: z.string().uuid(),
+  }).strict();
+  const loginSchema = z.object({
+    challengeId: z.string().uuid(),
+    signature: z.string().min(1).max(256),
+  }).strict();
+  app.post("/v1/auth/challenge", async (request, reply) => {
+    const parsed = challengeSchema.safeParse(request.body);
+    if (!parsed.success) return unauthorized(reply, request, "INVALID_REQUEST", "Invalid challenge request", 400);
+    if (!dependencies.walletAuth)
+      return unauthorized(reply, request, "AUTHENTICATION_UNAVAILABLE", "Wallet login is not configured", 503);
+    try {
+      return await dependencies.walletAuth.challenge(parsed.data.organizationId, parsed.data.memberId);
+    } catch (error) {
+      return authError(error, request, reply);
+    }
+  });
+  app.post("/v1/auth/sessions", async (request, reply) => {
+    const parsed = loginSchema.safeParse(request.body);
+    if (!parsed.success) return unauthorized(reply, request, "INVALID_REQUEST", "Invalid session request", 400);
+    if (!dependencies.walletAuth)
+      return unauthorized(reply, request, "AUTHENTICATION_UNAVAILABLE", "Wallet login is not configured", 503);
+    try {
+      reply.header("Cache-Control", "no-store");
+      return await dependencies.walletAuth.login(parsed.data.challengeId, parsed.data.signature);
+    } catch (error) {
+      return authError(error, request, reply);
+    }
+  });
+  app.post("/v1/auth/logout", async (request, reply) => {
+    if (!dependencies.walletAuth)
+      return unauthorized(reply, request, "AUTHENTICATION_UNAVAILABLE", "Wallet logout is not configured", 503);
+    await dependencies.walletAuth.logout(request.headers.authorization!.slice("Bearer ".length));
+    return reply.status(204).send();
+  });
+
   app.post("/v1/organization/members", async (request, reply) => {
     const input = memberSchema.safeParse(request.body);
     const principal = await admin(request, reply);
@@ -420,6 +499,12 @@ export function buildApp(
       });
     }
 
+    const principal = principals.get(request);
+    if (
+      !principal ||
+      principal.organizationId !== parsed.data.organizationId ||
+      principal.memberId !== parsed.data.approverMemberId
+    ) return unauthorized(reply, request, "APPROVER_IDENTITY_MISMATCH", "Caller must be the selected approver");
     try {
       await dependencies.approvalAuthorization.authorizePaymentApproval(
         parsed.data,
@@ -460,6 +545,17 @@ export function buildApp(
       });
     }
 
+    const roles: MemberRole[] =
+      parsed.data.action === "request-payment" ? ["requester"] :
+      parsed.data.action === "approve-payment" ? ["approver"] :
+      parsed.data.action === "deposit" ? ["allocation_owner", "requester"] :
+      ["organization_admin", "allocation_owner"];
+    if (!(await requireRoles(request, reply, roles))) return;
+    if (!(await requireVault(request, reply))) return;
+    const principal = principals.get(request)!;
+    const member = await dependencies.organizationStore!.getMember(principal.memberId);
+    if (member?.stellarAddress !== parsed.data.sourceAccount)
+      return unauthorized(reply, request, "SOURCE_WALLET_MISMATCH", "Source wallet must belong to the caller");
     try {
       return await dependencies.vaultTransactions.prepare(
         parsed.data as VaultTransactionRequest,
@@ -502,10 +598,13 @@ export function buildApp(
         },
       });
     }
+    if (!(await requireRoles(request, reply, ["organization_admin", "allocation_owner", "approver", "requester"]))) return;
+    if (!(await requireVault(request, reply))) return;
     try {
       return await dependencies.walletTransactionSubmission.submit(
         parsed.data.signedTransactionXdr,
         idempotencyKey.data,
+        principals.get(request)!.organizationId,
       );
     } catch (error) {
       if (error instanceof WalletTransactionSubmissionError) {
@@ -545,9 +644,12 @@ export function buildApp(
           },
         });
       }
+      if (!(await requireRoles(request, reply, ["organization_admin", "allocation_owner", "approver", "requester", "auditor", "viewer"]))) return;
+      if (!(await requireVault(request, reply))) return;
       try {
         return await dependencies.walletTransactionSubmission.status(
           parsed.data.transactionHash,
+          principals.get(request)!.organizationId,
         );
       } catch (error) {
         if (error instanceof WalletTransactionSubmissionError) {
@@ -574,6 +676,8 @@ export function buildApp(
         },
       });
     }
+    if (!(await requireRoles(request, reply, ["organization_admin", "auditor"]))) return;
+    if (!(await requireVault(request, reply))) return;
     try {
       return await dependencies.vaultAuditIndexer.sync();
     } catch (error) {
@@ -614,6 +718,8 @@ export function buildApp(
         },
       });
     }
+    if (!(await requireRoles(request, reply, ["organization_admin", "allocation_owner", "requester", "approver", "auditor", "viewer"]))) return;
+    if (!(await requireVault(request, reply))) return;
     return {
       events: await dependencies.vaultAuditStore.listAllocation(
         config.STELLOC_VAULT_CONTRACT_ID,
@@ -644,6 +750,8 @@ export function buildApp(
         },
       });
     }
+    if (!(await requireRoles(request, reply, ["organization_admin", "allocation_owner", "requester", "approver", "auditor", "viewer"]))) return;
+    if (!(await requireVault(request, reply))) return;
     return {
       events: await dependencies.vaultAuditStore.listPayment(
         config.STELLOC_VAULT_CONTRACT_ID,
