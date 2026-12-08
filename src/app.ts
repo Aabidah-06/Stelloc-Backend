@@ -741,6 +741,7 @@ export function buildApp(
       events: await dependencies.vaultAuditStore.listAllocation(
         config.STELLOC_VAULT_CONTRACT_ID,
         allocationId.data.allocationId,
+        principals.get(request)!.organizationId,
       ),
     };
   });
@@ -773,6 +774,7 @@ export function buildApp(
       events: await dependencies.vaultAuditStore.listPayment(
         config.STELLOC_VAULT_CONTRACT_ID,
         paymentId.data.paymentId,
+        principals.get(request)!.organizationId,
       ),
     };
   });
