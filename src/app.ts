@@ -465,25 +465,21 @@ export function buildApp(
   app.post("/v1/organization/connection-codes", async (request, reply) => {
     const parsed = codeIssueSchema.safeParse(request.body);
     if (!parsed.success)
-      return reply
-        .status(400)
-        .send({
-          error: {
-            code: "INVALID_REQUEST",
-            message: "Invalid connection-code request",
-            requestId: request.id,
-          },
-        });
+      return reply.status(400).send({
+        error: {
+          code: "INVALID_REQUEST",
+          message: "Invalid connection-code request",
+          requestId: request.id,
+        },
+      });
     if (!dependencies.connectionCodes)
-      return reply
-        .status(503)
-        .send({
-          error: {
-            code: "CONNECTION_CODES_UNAVAILABLE",
-            message: "Connection-code service unavailable",
-            requestId: request.id,
-          },
-        });
+      return reply.status(503).send({
+        error: {
+          code: "CONNECTION_CODES_UNAVAILABLE",
+          message: "Connection-code service unavailable",
+          requestId: request.id,
+        },
+      });
     const result = await dependencies.connectionCodes.issue(
       requirePrincipal(request),
       parsed.data.targetMemberId,
@@ -497,25 +493,21 @@ export function buildApp(
     async (request, reply) => {
       const parsed = codeRedeemSchema.safeParse(request.body);
       if (!parsed.success)
-        return reply
-          .status(400)
-          .send({
-            error: {
-              code: "INVALID_REQUEST",
-              message: "Invalid connection-code request",
-              requestId: request.id,
-            },
-          });
+        return reply.status(400).send({
+          error: {
+            code: "INVALID_REQUEST",
+            message: "Invalid connection-code request",
+            requestId: request.id,
+          },
+        });
       if (!dependencies.connectionCodes)
-        return reply
-          .status(503)
-          .send({
-            error: {
-              code: "CONNECTION_CODES_UNAVAILABLE",
-              message: "Connection-code service unavailable",
-              requestId: request.id,
-            },
-          });
+        return reply.status(503).send({
+          error: {
+            code: "CONNECTION_CODES_UNAVAILABLE",
+            message: "Connection-code service unavailable",
+            requestId: request.id,
+          },
+        });
       reply.header("Cache-Control", "no-store");
       return dependencies.connectionCodes.redeem(
         parsed.data.code,
@@ -531,25 +523,21 @@ export function buildApp(
         .strict()
         .safeParse(request.params);
       if (!parsed.success)
-        return reply
-          .status(400)
-          .send({
-            error: {
-              code: "INVALID_REQUEST",
-              message: "Invalid connection-code identifier",
-              requestId: request.id,
-            },
-          });
+        return reply.status(400).send({
+          error: {
+            code: "INVALID_REQUEST",
+            message: "Invalid connection-code identifier",
+            requestId: request.id,
+          },
+        });
       if (!dependencies.connectionCodes)
-        return reply
-          .status(503)
-          .send({
-            error: {
-              code: "CONNECTION_CODES_UNAVAILABLE",
-              message: "Connection-code service unavailable",
-              requestId: request.id,
-            },
-          });
+        return reply.status(503).send({
+          error: {
+            code: "CONNECTION_CODES_UNAVAILABLE",
+            message: "Connection-code service unavailable",
+            requestId: request.id,
+          },
+        });
       await dependencies.connectionCodes.revoke(
         requirePrincipal(request),
         parsed.data.id,
@@ -840,15 +828,13 @@ export function buildApp(
       .strict()
       .safeParse(request.body ?? {});
     if (!parsed.success)
-      return reply
-        .status(400)
-        .send({
-          error: {
-            code: "INVALID_REQUEST",
-            message: "Indexing request must be empty",
-            requestId: request.id,
-          },
-        });
+      return reply.status(400).send({
+        error: {
+          code: "INVALID_REQUEST",
+          message: "Indexing request must be empty",
+          requestId: request.id,
+        },
+      });
     if (dependencies.jobs && dependencies.vaultAuditIndexer) {
       const principal = requirePrincipal(request);
       const queued = await dependencies.jobs.enqueue(principal.organizationId, {
@@ -890,34 +876,28 @@ export function buildApp(
       .strict()
       .safeParse(request.body);
     if (!parsed.success)
-      return reply
-        .status(400)
-        .send({
-          error: {
-            code: "INVALID_REQUEST",
-            message: "Invalid transaction hash",
-            requestId: request.id,
-          },
-        });
+      return reply.status(400).send({
+        error: {
+          code: "INVALID_REQUEST",
+          message: "Invalid transaction hash",
+          requestId: request.id,
+        },
+      });
     if (!dependencies.jobs)
-      return reply
-        .status(503)
-        .send({
-          error: {
-            code: "QUEUE_UNAVAILABLE",
-            message: "Background jobs are unavailable",
-            requestId: request.id,
-          },
-        });
+      return reply.status(503).send({
+        error: {
+          code: "QUEUE_UNAVAILABLE",
+          message: "Background jobs are unavailable",
+          requestId: request.id,
+        },
+      });
     const principal = requirePrincipal(request);
-    return reply
-      .status(202)
-      .send(
-        await dependencies.jobs.enqueue(principal.organizationId, {
-          type: "transaction-reconcile",
-          payload: parsed.data,
-        }),
-      );
+    return reply.status(202).send(
+      await dependencies.jobs.enqueue(principal.organizationId, {
+        type: "transaction-reconcile",
+        payload: parsed.data,
+      }),
+    );
   });
   app.get("/v1/jobs/:id", async (request, reply) => {
     const parsed = z
@@ -925,40 +905,34 @@ export function buildApp(
       .strict()
       .safeParse(request.params);
     if (!parsed.success)
-      return reply
-        .status(400)
-        .send({
-          error: {
-            code: "INVALID_REQUEST",
-            message: "Invalid job ID",
-            requestId: request.id,
-          },
-        });
+      return reply.status(400).send({
+        error: {
+          code: "INVALID_REQUEST",
+          message: "Invalid job ID",
+          requestId: request.id,
+        },
+      });
     if (!dependencies.jobs)
-      return reply
-        .status(503)
-        .send({
-          error: {
-            code: "QUEUE_UNAVAILABLE",
-            message: "Background jobs are unavailable",
-            requestId: request.id,
-          },
-        });
+      return reply.status(503).send({
+        error: {
+          code: "QUEUE_UNAVAILABLE",
+          message: "Background jobs are unavailable",
+          requestId: request.id,
+        },
+      });
     const principal = requirePrincipal(request);
     const job = await dependencies.jobs.get(
       parsed.data.id,
       principal.organizationId,
     );
     if (!job)
-      return reply
-        .status(404)
-        .send({
-          error: {
-            code: "JOB_NOT_FOUND",
-            message: "Job not found",
-            requestId: request.id,
-          },
-        });
+      return reply.status(404).send({
+        error: {
+          code: "JOB_NOT_FOUND",
+          message: "Job not found",
+          requestId: request.id,
+        },
+      });
     return {
       id: job.id,
       type: job.type,
@@ -979,25 +953,21 @@ export function buildApp(
       (request.body !== undefined &&
         !z.object({}).strict().safeParse(request.body).success)
     )
-      return reply
-        .status(400)
-        .send({
-          error: {
-            code: "INVALID_REQUEST",
-            message: "Invalid retry request",
-            requestId: request.id,
-          },
-        });
+      return reply.status(400).send({
+        error: {
+          code: "INVALID_REQUEST",
+          message: "Invalid retry request",
+          requestId: request.id,
+        },
+      });
     if (!dependencies.jobs || !dependencies.isOrganizationAdmin)
-      return reply
-        .status(503)
-        .send({
-          error: {
-            code: "QUEUE_UNAVAILABLE",
-            message: "Background jobs are unavailable",
-            requestId: request.id,
-          },
-        });
+      return reply.status(503).send({
+        error: {
+          code: "QUEUE_UNAVAILABLE",
+          message: "Background jobs are unavailable",
+          requestId: request.id,
+        },
+      });
     const principal = requirePrincipal(request);
     if (
       !(await dependencies.isOrganizationAdmin(
@@ -1005,30 +975,26 @@ export function buildApp(
         principal.memberId,
       ))
     )
-      return reply
-        .status(403)
-        .send({
-          error: {
-            code: "ORGANIZATION_ADMIN_REQUIRED",
-            message: "Organization administrator required",
-            requestId: request.id,
-          },
-        });
+      return reply.status(403).send({
+        error: {
+          code: "ORGANIZATION_ADMIN_REQUIRED",
+          message: "Organization administrator required",
+          requestId: request.id,
+        },
+      });
     if (
       !(await dependencies.jobs.retryDead(
         parsed.data.id,
         principal.organizationId,
       ))
     )
-      return reply
-        .status(404)
-        .send({
-          error: {
-            code: "DEAD_LETTER_NOT_FOUND",
-            message: "Dead-letter job not found",
-            requestId: request.id,
-          },
-        });
+      return reply.status(404).send({
+        error: {
+          code: "DEAD_LETTER_NOT_FOUND",
+          message: "Dead-letter job not found",
+          requestId: request.id,
+        },
+      });
     return { retried: true };
   });
   app.get("/v1/audit/allocations/:allocationId", async (request, reply) => {

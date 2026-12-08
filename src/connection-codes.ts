@@ -199,7 +199,11 @@ export class ConnectionCodeService {
   ) {
     await this.requireAdmin(principal);
     if (!Number.isInteger(ttlMinutes) || ttlMinutes < 5 || ttlMinutes > 60)
-      throw new ConnectionCodeError("CONNECTION_CODE_TTL_INVALID", "Code lifetime must be between 5 and 60 minutes", 400);
+      throw new ConnectionCodeError(
+        "CONNECTION_CODE_TTL_INVALID",
+        "Code lifetime must be between 5 and 60 minutes",
+        400,
+      );
     const member = await this.organizations.getMember(targetMemberId);
     if (!member || member.organizationId !== principal.organizationId)
       throw new ConnectionCodeError(
