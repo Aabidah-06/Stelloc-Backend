@@ -687,6 +687,39 @@ export function buildApp(
     }
   });
 
+  app.post("/v1/jobs/reconcile", async (request, reply) => {
+    const parsed = z.object({ transactionHash: transactionHashSchema }).strict().safeParse(request.body);
+    if (!parsed.success) return reply.status(400).send({ error: { code: "INVALID_REQUEST", message: "Invalid transaction hash", requestId: request.id } });
+    if (!dependencies.jobs) return reply.status(503).send({ error: { code: "QUEUE_UNAVAILABLE", message: "Background jobs are unavailable", requestId: request.id } });
+    const principal = requirePrincipal(request);
+    return reply.status(202).send(await dependencies.jobs.enqueue(
+      principal.organizationId, { type: "transaction-reconcile", payload: parsed.data },
+    ));
+  });
+  app.get("/v1/jobs/:id", async (request, reply) => {
+    const parsed = z.object({ id: z.string().uuid() }).strict().safeParse(request.params);
+    if (!parsed.success) return reply.status(400).send({ error: { code: "INVALID_REQUEST", message: "Invalid job ID", requestId: request.id } });
+    if (!dependencies.jobs) return reply.status(503).send({ error: { code: "QUEUE_UNAVAILABLE", message: "Background jobs are unavailable", requestId: request.id } });
+    const principal = requirePrincipal(request);
+    const job = await dependencies.jobs.get(parsed.data.id, principal.organizationId);
+    if (!job) return reply.status(404).send({ error: { code: "JOB_NOT_FOUND", message: "Job not found", requestId: request.id } });
+    return {
+      id: job.id, type: job.type, status: job.status, attempts: job.attempts,
+      maxAttempts: job.maxAttempts, result: job.result ?? null, errorCode: job.errorCode ?? null,
+    };
+  });
+  app.post("/v1/jobs/:id/retry", async (request, reply) => {
+    const parsed = z.object({ id: z.string().uuid() }).strict().safeParse(request.params);
+    if (!parsed.success || (request.body !== undefined && !z.object({}).strict().safeParse(request.body).success))
+      return reply.status(400).send({ error: { code: "INVALID_REQUEST", message: "Invalid retry request", requestId: request.id } });
+    if (!dependencies.jobs || !dependencies.isOrganizationAdmin) return reply.status(503).send({ error: { code: "QUEUE_UNAVAILABLE", message: "Background jobs are unavailable", requestId: request.id } });
+    const principal = requirePrincipal(request);
+    if (!(await dependencies.isOrganizationAdmin(principal.organizationId, principal.memberId)))
+      return reply.status(403).send({ error: { code: "ORGANIZATION_ADMIN_REQUIRED", message: "Organization administrator required", requestId: request.id } });
+    if (!(await dependencies.jobs.retryDead(parsed.data.id, principal.organizationId)))
+      return reply.status(404).send({ error: { code: "DEAD_LETTER_NOT_FOUND", message: "Dead-letter job not found", requestId: request.id } });
+    return { retried: true };
+  });
   app.get("/v1/audit/allocations/:allocationId", async (request, reply) => {
     const allocationId = z
       .object({ allocationId: z.string().regex(/^\d+$/) })
