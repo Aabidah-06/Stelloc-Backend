@@ -34,7 +34,7 @@ jobs:
         shell: bash
         run: |
           if [[ "$RUNNER_OS" == "Windows" ]]; then
-            node --input-type=module -e 'import { execFileSync } from "node:child_process"; import { readFileSync, writeFileSync } from "node:fs"; for (const path of execFileSync("git", ["ls-files", "-z"]).toString("utf8").split("\\0").filter(Boolean)) { const file = readFileSync(path); if (file.includes(13)) writeFileSync(path, file.toString("utf8").replace(/\\r\\n/g,"\\n")); }'
+            node --input-type=module -e 'import { execFileSync } from "node:child_process"; import { readFileSync, writeFileSync } from "node:fs"; for (const path of execFileSync("git", ["ls-files", "-z"]).toString("utf8").split("\0").filter(Boolean)) { const file = readFileSync(path); if (file.includes(13)) writeFileSync(path, file.toString("utf8").replace(/\r\n/g,"\n")); }'
           fi
           npm run format:check
 
