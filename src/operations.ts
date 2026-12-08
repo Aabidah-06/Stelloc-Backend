@@ -1,4 +1,4 @@
-export type OperationalDependency = "database" | "stellar_rpc";
+export type OperationalDependency = "database" | "stellar_rpc" | "security";
 
 export interface OperationalAlert {
   service: "stelloc-backend";
@@ -46,6 +46,29 @@ export class OperationalMonitor {
     this.increment(`http|${method.toUpperCase()}|${route}|${statusClass}`);
   }
 
+  public recordHttpLatency(method: string, route: string, elapsedMs: number) {
+    const seconds = Math.max(0, elapsedMs / 1_000);
+    const key = method.toUpperCase() + "|" + route;
+    this.increment("latency_count|" + key);
+    this.counters.set("latency_sum|" + key, (this.counters.get("latency_sum|" + key) ?? 0) + seconds);
+    for (const bucket of [0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10]) {
+      if (seconds <= bucket) this.increment("latency_bucket|" + key + "|" + bucket);
+    }
+  }
+
+  public recordTransactionState(state: "pending" | "success" | "failed") {
+    this.increment("transaction|" + state);
+  }
+
+  public recordIndexerLagSeconds(seconds: number) {
+    if (Number.isFinite(seconds) && seconds >= 0) this.counters.set("indexer_lag", seconds);
+  }
+
+  public async recordAbuse(kind: "rate_limit" | "blocked_origin"): Promise<void> {
+    this.increment("abuse|" + kind);
+    await this.recordDependencyFailure("security", kind, "Abusive request blocked");
+  }
+
   public async recordDependencyFailure(
     dependency: OperationalDependency,
     operation: string,
@@ -64,10 +87,9 @@ export class OperationalMonitor {
       return;
 
     this.lastAlertAt.set(key, now.getTime());
-    const message =
-      error instanceof Error
-        ? error.message.slice(0, 240)
-        : "Dependency failure";
+    // Never relay vendor error text: it can contain credentials or URLs.
+    void error;
+    const message = "Operational dependency or security control reported a failure";
     try {
       await this.alertSink({
         service: "stelloc-backend",
@@ -117,6 +139,30 @@ export class OperationalMonitor {
         `stelloc_alert_delivery_total${metricLabels({ dependency: dependency!, outcome: outcome! })} ${value}`,
       );
     }
+    lines.push("# HELP stelloc_http_duration_seconds HTTP response time.");
+    lines.push("# TYPE stelloc_http_duration_seconds histogram");
+    lines.push("# HELP stelloc_transaction_states_total Transaction states observed.");
+    lines.push("# TYPE stelloc_transaction_states_total counter");
+    lines.push("# HELP stelloc_abuse_events_total Blocked potentially abusive requests.");
+    lines.push("# TYPE stelloc_abuse_events_total counter");
+    for (const [key, value] of [...this.counters.entries()].sort()) {
+      const [kind, first, second, third] = key.split("|");
+      // Emit complete, cumulative bucket series including +Inf for every route.
+      if (kind === "latency_count") {
+        for (const limit of [0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10]) {
+          const count = this.counters.get("latency_bucket|" + first + "|" + second + "|" + limit) ?? 0;
+          lines.push("stelloc_http_duration_seconds_bucket" + metricLabels({ method: first!, route: second!, le: String(limit) }) + " " + count);
+        }
+        lines.push("stelloc_http_duration_seconds_bucket" + metricLabels({ method: first!, route: second!, le: "+Inf" }) + " " + value);
+      }
+      if (kind === "latency_count") lines.push("stelloc_http_duration_seconds_count" + metricLabels({ method: first!, route: second! }) + " " + value);
+      if (kind === "latency_sum") lines.push("stelloc_http_duration_seconds_sum" + metricLabels({ method: first!, route: second! }) + " " + value);
+      if (kind === "transaction") lines.push("stelloc_transaction_states_total" + metricLabels({ state: first! }) + " " + value);
+      if (kind === "abuse") lines.push("stelloc_abuse_events_total" + metricLabels({ kind: first! }) + " " + value);
+    }
+    lines.push("# HELP stelloc_indexer_lag_seconds Age of latest indexed ledger event.");
+    lines.push("# TYPE stelloc_indexer_lag_seconds gauge");
+    if (this.counters.has("indexer_lag")) lines.push("stelloc_indexer_lag_seconds " + this.counters.get("indexer_lag"));
     return `${lines.join("\n")}\n`;
   }
 

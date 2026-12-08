@@ -61,7 +61,10 @@ function parseTokens(
 ): Array<AuthenticatedPrincipal & { token: string }> {
   try {
     const parsed: unknown = JSON.parse(value);
-    if (!Array.isArray(parsed) || !parsed.every(validToken)) throw new Error();
+    if (!Array.isArray(parsed) || !parsed.length || !parsed.every(validToken))
+      throw new Error();
+    if (new Set(parsed.map((entry) => entry.token)).size !== parsed.length)
+      throw new Error();
     return parsed;
   } catch {
     throw new Error(

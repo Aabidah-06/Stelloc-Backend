@@ -13,6 +13,7 @@ import {
 import { OrganizationAdministrationService } from "./organization-administration.js";
 import { verifyMigrations } from "./migrations.js";
 import { createWebhookAlertSink, OperationalMonitor } from "./operations.js";
+import { createOtlpExporter } from "./tracing.js";
 import { VaultTransactionService } from "./vault-transaction-service.js";
 import {
   InMemoryVaultAuditStore,
@@ -49,6 +50,9 @@ async function start(): Promise<void> {
     });
     const app = buildApp(config, {
       operationalMonitor,
+      traceExporter: config.STELLOC_OTLP_TRACES_URL
+        ? createOtlpExporter(config.STELLOC_OTLP_TRACES_URL, config.STELLOC_OTLP_AUTHORIZATION)
+        : undefined,
       readiness: databasePool
         ? async () => {
             await databasePool.query("SELECT 1");

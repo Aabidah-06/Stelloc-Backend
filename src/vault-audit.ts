@@ -232,6 +232,12 @@ class StellarVaultEventSource implements VaultEventSource {
 
 export class VaultAuditIndexer {
   private readonly source: VaultEventSource;
+  private latestIndexedAt?: string;
+
+  public getLatestEventLagSeconds(now = Date.now()): number | undefined {
+    const timestamp = this.latestIndexedAt ? Date.parse(this.latestIndexedAt) : NaN;
+    return Number.isFinite(timestamp) ? Math.max(0, (now - timestamp) / 1_000) : undefined;
+  }
 
   public constructor(
     private readonly config: AppConfig,
@@ -264,6 +270,9 @@ export class VaultAuditIndexer {
       page.cursor,
       records,
     );
+    const latest = records.reduce<string | undefined>((previous, record) =>
+      !previous || record.ledgerClosedAt > previous ? record.ledgerClosedAt : previous, undefined);
+    if (latest) this.latestIndexedAt = latest;
     return { indexed: records.length, cursor: page.cursor };
   }
 }

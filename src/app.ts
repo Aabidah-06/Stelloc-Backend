@@ -5,6 +5,7 @@ import Fastify, {
   type FastifyRequest,
 } from "fastify";
 import { z } from "zod";
+import { finishTrace, startTrace, traceparent, type TraceContext, type TraceExporter } from "./tracing.js";
 import { AccessControl, AccessControlError } from "./access-control.js";
 import { OrganizationAdministrationService } from "./organization-administration.js";
 import { OrganizationError, memberRoles } from "./organizations.js";
@@ -120,6 +121,7 @@ export interface AppDependencies {
   organizationAdministration?: OrganizationAdministrationService;
   readiness?: () => Promise<void>;
   operationalMonitor?: OperationalMonitor;
+  traceExporter?: TraceExporter;
 }
 
 export function buildApp(
@@ -128,6 +130,7 @@ export function buildApp(
 ): FastifyInstance {
   const app = Fastify({
     bodyLimit: 100_000,
+    trustProxy: config.STELLOC_TRUST_PROXY_HOPS ?? false,
     logger: {
       level: config.LOG_LEVEL,
       redact: {
@@ -152,18 +155,33 @@ export function buildApp(
       .filter(Boolean),
   );
   const rateWindows = new Map<string, { count: number; startedAt: number }>();
+  const requestStarted = new WeakMap<FastifyRequest, number>();
+  const traces = new WeakMap<FastifyRequest, TraceContext>();
   const operationalMonitor =
     dependencies.operationalMonitor ?? new OperationalMonitor();
   app.addHook("onRequest", async (request, reply) => {
+    requestStarted.set(request, performance.now());
+    const traceHeader = request.headers.traceparent;
+    const trace = startTrace(typeof traceHeader === "string" ? traceHeader : undefined);
+    traces.set(request, trace);
+    reply.header("traceparent", traceparent(trace));
+    reply.header("X-Request-Id", request.id);
+    reply.header("Cache-Control", "no-store");
     reply.header("X-Content-Type-Options", "nosniff");
     reply.header("X-Frame-Options", "DENY");
     reply.header("Referrer-Policy", "no-referrer");
+    reply.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    if (config.NODE_ENV === "production")
+      reply.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
     reply.header(
       "Content-Security-Policy",
       "default-src 'none'; frame-ancestors 'none'",
     );
+    if (config.NODE_ENV === "production" && request.url.startsWith("/v1/") && request.protocol !== "https")
+      return reply.status(426).send({ error: { code: "HTTPS_REQUIRED", message: "Use HTTPS", requestId: request.id } });
     const origin = request.headers.origin;
-    if (origin && !allowedOrigins.has(origin))
+    if (origin && !allowedOrigins.has(origin)) {
+      await operationalMonitor.recordAbuse("blocked_origin");
       return reply.status(403).send({
         error: {
           code: "ORIGIN_FORBIDDEN",
@@ -171,6 +189,7 @@ export function buildApp(
           requestId: request.id,
         },
       });
+    }
     if (origin)
       reply
         .header("Access-Control-Allow-Origin", origin)
@@ -178,7 +197,7 @@ export function buildApp(
     if (request.method === "OPTIONS" && request.url.startsWith("/v1/"))
       return reply
         .status(204)
-        .header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        .header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
         .header(
           "Access-Control-Allow-Headers",
           "Authorization, Content-Type, Idempotency-Key, X-Stelloc-Organization-Id",
@@ -187,6 +206,12 @@ export function buildApp(
         .send();
     if (!request.url.startsWith("/v1/")) return;
     const now = Date.now();
+    if (rateWindows.size >= 10_000) {
+      for (const [ip, item] of rateWindows) {
+        if (now - item.startedAt >= 60_000) rateWindows.delete(ip);
+      }
+      if (rateWindows.size >= 10_000) rateWindows.clear();
+    }
     const current = rateWindows.get(request.ip);
     const window =
       !current || now - current.startedAt >= 60_000
@@ -194,7 +219,8 @@ export function buildApp(
         : current;
     window.count += 1;
     rateWindows.set(request.ip, window);
-    if (window.count > (config.STELLOC_RATE_LIMIT_MAX ?? 120))
+    if (window.count > (config.STELLOC_RATE_LIMIT_MAX ?? 120)) {
+      await operationalMonitor.recordAbuse("rate_limit");
       return reply
         .status(429)
         .header("Retry-After", "60")
@@ -205,13 +231,17 @@ export function buildApp(
             requestId: request.id,
           },
         });
+    }
   });
   app.addHook("onResponse", async (request, reply) => {
-    operationalMonitor.recordHttpResponse(
-      request.method,
-      request.routeOptions.url ?? "unmatched",
-      reply.statusCode,
-    );
+    const route = request.routeOptions.url ?? "unmatched";
+    operationalMonitor.recordHttpResponse(request.method, route, reply.statusCode);
+    operationalMonitor.recordHttpLatency(request.method, route, performance.now() - (requestStarted.get(request) ?? performance.now()));
+    const trace = traces.get(request);
+    if (trace && dependencies.traceExporter) {
+      try { await dependencies.traceExporter(finishTrace(trace, request.method, route, reply.statusCode, request.id)); }
+      catch { request.log.warn("OTLP trace export unavailable"); }
+    }
   });
   const accessControl = dependencies.accessControl;
   if (accessControl)
@@ -240,7 +270,7 @@ export function buildApp(
   app.get("/health", async () => ({
     status: "ok",
     service: "stelloc-backend",
-    environment: config.NODE_ENV,
+    ...(config.NODE_ENV === "production" ? {} : { environment: config.NODE_ENV }),
   }));
   app.get("/policy", async () =>
     publicReleasePolicy(
@@ -503,10 +533,13 @@ export function buildApp(
       });
     }
     try {
-      return await dependencies.walletTransactionSubmission.submit(
+      const result = await dependencies.walletTransactionSubmission.submit(
         parsed.data.signedTransactionXdr,
         idempotencyKey.data,
       );
+      operationalMonitor.recordTransactionState(result.confirmationState);
+      request.log.info({ requestId: request.id, transactionHash: result.transactionHash, state: result.confirmationState }, "Wallet transaction processed");
+      return result;
     } catch (error) {
       if (error instanceof WalletTransactionSubmissionError) {
         return reply.status(error.statusCode).send({
@@ -546,9 +579,11 @@ export function buildApp(
         });
       }
       try {
-        return await dependencies.walletTransactionSubmission.status(
+        const result = await dependencies.walletTransactionSubmission.status(
           parsed.data.transactionHash,
         );
+        operationalMonitor.recordTransactionState(result.confirmationState);
+        return result;
       } catch (error) {
         if (error instanceof WalletTransactionSubmissionError) {
           return reply.status(error.statusCode).send({
@@ -575,7 +610,10 @@ export function buildApp(
       });
     }
     try {
-      return await dependencies.vaultAuditIndexer.sync();
+      const result = await dependencies.vaultAuditIndexer.sync();
+      const lag = dependencies.vaultAuditIndexer.getLatestEventLagSeconds();
+      if (lag !== undefined) operationalMonitor.recordIndexerLagSeconds(lag);
+      return result;
     } catch (error) {
       await operationalMonitor.recordDependencyFailure(
         "stellar_rpc",
@@ -656,7 +694,7 @@ export function buildApp(
     reply.status(404).send({
       error: {
         code: "NOT_FOUND",
-        message: `Route ${request.method} ${request.url} does not exist`,
+        message: "This API route does not exist",
         requestId: request.id,
       },
     }),
