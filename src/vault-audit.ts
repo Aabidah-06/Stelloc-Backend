@@ -1,5 +1,6 @@
 import { scValToNative } from "@stellar/stellar-sdk";
 import { ResilientRpc } from "./resilient-rpc.js";
+import { canonical } from "./immutable-audit.js";
 import type { OperationalMonitor } from "./operations.js";
 import type { NotificationService, NotificationEvent } from "./notifications.js";
 import type { Pool } from "pg";
@@ -59,7 +60,7 @@ export class InMemoryVaultAuditStore implements VaultAuditStore {
   ): Promise<void> {
     for (const record of records) {
       const existing = this.records.get(record.eventId);
-      if (existing && JSON.stringify(existing) !== JSON.stringify(record))
+      if (existing && canonical(existing) !== canonical(record))
         throw new Error("RPC returned conflicting data for an existing event ID");
       this.records.set(record.eventId, record);
     }
@@ -112,12 +113,13 @@ export class PostgresVaultAuditStore implements VaultAuditStore {
     try {
       await client.query("BEGIN");
       for (const record of records) {
-        await client.query(
+        const inserted = await client.query(
           `INSERT INTO vault_audit_events (
             event_id, vault_contract_id, transaction_hash, ledger_sequence,
             event_type, allocation_id, payment_id, payload, ledger_closed_at, schema_version
           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10)
-          ON CONFLICT (event_id) DO NOTHING`,
+          ON CONFLICT (event_id) DO NOTHING
+          RETURNING event_id`,
           [
             record.eventId,
             record.vaultContractId,
@@ -131,6 +133,25 @@ export class PostgresVaultAuditStore implements VaultAuditStore {
             record.schemaVersion ?? 1,
           ],
         );
+        if ((inserted.rowCount ?? 0) === 0) {
+          const previous = await client.query<{
+            vault_contract_id: string; transaction_hash: string; ledger_sequence: string;
+            event_type: string; allocation_id: string | null; payment_id: string | null;
+            payload: unknown; schema_version: number;
+          }>(`SELECT vault_contract_id, transaction_hash, ledger_sequence::text, event_type,
+                   allocation_id::text, payment_id::text, payload, schema_version
+               FROM vault_audit_events WHERE event_id=$1`, [record.eventId]);
+          const existing = previous.rows[0];
+          if (!existing || existing.vault_contract_id !== record.vaultContractId ||
+              existing.transaction_hash !== record.transactionHash ||
+              Number(existing.ledger_sequence) !== record.ledger ||
+              existing.event_type !== record.eventType ||
+              (existing.allocation_id ?? undefined) !== record.allocationId ||
+              (existing.payment_id ?? undefined) !== record.paymentId ||
+              canonical(existing.payload) !== canonical(record.payload) ||
+              existing.schema_version !== (record.schemaVersion ?? 1))
+            throw new Error("Conflicting indexed event; refusing cursor advancement");
+        }
       }
       const lastIndexedLedger = records.reduce<number | null>(
         (max, item) => max === null ? item.ledger : Math.max(max, item.ledger), null);

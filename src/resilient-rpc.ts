@@ -81,7 +81,8 @@ export class ResilientRpc {
     const state = this.health[provider]!;
     state.failures += 1;
     if (state.failures >= this.failureThreshold) state.blockedUntil = this.now() + this.cooldownMs;
-    await this.monitor?.recordDependencyFailure("stellar_rpc", operation, error);
+    await this.monitor?.recordDependencyFailure("stellar_rpc", operation,
+      new Error("Stellar RPC provider unavailable or returned invalid data"));
   }
 
   private async read<T>(operation: string, run: (provider: Provider) => Promise<T>, validate: (value: T) => boolean): Promise<T> {
@@ -96,6 +97,8 @@ export class ResilientRpc {
         state.blockedUntil = 0;
         return result;
       } catch (error) {
+        // Contract execution errors are deterministic; provider failover cannot fix them.
+        if (error instanceof Error && /Contract, #\\d+/.test(error.message)) throw error;
         await this.failure(i, operation, error);
       }
     }
@@ -114,7 +117,9 @@ export class ResilientRpc {
 
   public getEvents(request: Parameters<rpc.Server["getEvents"]>[0]): ReturnType<rpc.Server["getEvents"]> {
     return this.read("getEvents", provider => provider.getEvents(request),
-      value => Boolean(value && typeof value.cursor === "string" && Array.isArray(value.events)));
+      value => Boolean(value && typeof value.cursor === "string" && Array.isArray(value.events)
+        && value.events.every(event => typeof event.id === "string"
+          && Number.isInteger(event.ledger) && typeof event.txHash === "string")));
   }
 
   public getTransaction(hash: Parameters<rpc.Server["getTransaction"]>[0]): ReturnType<rpc.Server["getTransaction"]> {
@@ -136,6 +141,8 @@ export class ResilientRpc {
       const response = await this.withDeadline("sendTransaction", () => this.providers[0]!.sendTransaction(transaction));
       if (!response || typeof response.status !== "string" || typeof response.hash !== "string")
         throw new Error("Invalid Stellar submission response");
+      if (response.hash.toLowerCase() !== Buffer.from(transaction.hash()).toString("hex"))
+        throw new Error("RPC response hash does not match the signed transaction");
       state.failures = 0;
       state.blockedUntil = 0;
       return response;
