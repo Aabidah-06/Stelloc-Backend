@@ -779,10 +779,11 @@ export function buildApp(
         "submit-signed-transaction",
         parsed.data,
         async (tenantKey) => {
-          const submitted = await dependencies.walletTransactionSubmission!.submit(
-            parsed.data.signedTransactionXdr,
-            tenantKey || idempotencyKey.data,
-          );
+          const submitted =
+            await dependencies.walletTransactionSubmission!.submit(
+              parsed.data.signedTransactionXdr,
+              tenantKey || idempotencyKey.data,
+            );
           return { ...submitted, idempotencyKey: idempotencyKey.data };
         },
       );

@@ -55,7 +55,8 @@ export class InMemoryConnectionCodeStore implements ConnectionCodeStore {
       !record ||
       record.targetMemberId !== targetMemberId ||
       record.expiresAt.getTime() <= Date.now() ||
-      record.revokedAt
+      record.revokedAt ||
+      record.redeemedAt
     )
       return undefined;
     record.redeemedAt = new Date();
@@ -71,8 +72,7 @@ export class InMemoryConnectionCodeStore implements ConnectionCodeStore {
     if (
       !record ||
       record.organizationId !== organizationId ||
-      record.revokedAt ||
-      record.redeemedAt
+      record.revokedAt
     )
       return false;
     record.revokedAt = new Date();
