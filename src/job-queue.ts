@@ -235,6 +235,7 @@ export class JobQueue {
         case "transaction-reconcile":
           result = await handlers.submissions.status(
             input.payload.transactionHash,
+            job.organizationId,
           );
           break;
         case "alert-notification":

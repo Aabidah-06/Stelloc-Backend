@@ -180,6 +180,7 @@ export class ConnectionCodeService {
       !(await this.organizations.hasRole(
         principal.memberId,
         "organization_admin",
+        principal.organizationId,
       ))
     )
       throw new ConnectionCodeError(
@@ -199,7 +200,10 @@ export class ConnectionCodeService {
         "Code lifetime must be between 5 and 60 minutes",
         400,
       );
-    const member = await this.organizations.getMember(targetMemberId);
+    const member = await this.organizations.getMember(
+      targetMemberId,
+      principal.organizationId,
+    );
     if (!member || member.organizationId !== principal.organizationId)
       throw new ConnectionCodeError(
         "MEMBER_NOT_FOUND",

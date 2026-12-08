@@ -6,7 +6,7 @@ existing Stellar Testnet backend. It does not authorize Mainnet usage.
 ## Deployment order
 
 1. Back up PostgreSQL and run `npm run migrate` to apply migration
-   `005_security_workflows.sql`.
+   `008_security_workflows.sql`.
 2. Deploy the backend API configured with `DATABASE_URL` and the existing
    authentication, CORS, metrics and alert secrets.
 3. Start a separate long-running worker with `npm run worker` from the same
@@ -29,7 +29,7 @@ stored; do not log the response body or forward it to analytics.
 The intended member sends `POST /v1/organization/connection-codes/redeem`
 with `{"code":"<secret>","targetMemberId":"<member UUID>"}`. A successful
 redemption returns the member and organisation identifiers, **not an API
-access token**. Access still requires the normal managed bearer token.
+access token**. Access still requires a valid signed-wallet session or other managed bearer token.
 An administrator can revoke an unused code with
 `POST /v1/organization/connection-codes/:id/revoke`. Issuance, redemption,
 and revocation events are durable and tenant scoped. Codes expire after 5–60

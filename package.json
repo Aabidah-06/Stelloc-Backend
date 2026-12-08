@@ -12,16 +12,18 @@
     "migrate": "tsx src/migrate.ts",
     "start": "node dist/server.js",
     "worker": "node dist/worker.js",
+    "test:integration": "node --import tsx --test src/security.integration.ts",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "node --import tsx --test src/**/*.test.ts",
-    "test:integration": "node --import tsx --test src/security.integration.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "backup:postgres": "bash scripts/backup-postgres.sh",
     "restore:postgres": "bash scripts/restore-postgres.sh",
     "release:verify": "tsx src/verify-mainnet-release.ts",
-    "check": "npm run format:check && npm run typecheck && npm test"
+    "check": "npm run format:check && npm run typecheck && npm test && npm run build && npm run openapi:check",
+    "openapi:check": "node --import tsx src/verify-openapi.ts",
+    "test:db": "node --import tsx --test src/postgres-migrations.test.ts src/postgres-auth.test.ts"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "^17.4.0",

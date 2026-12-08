@@ -284,7 +284,7 @@ Maintained by [Stellocation](https://github.com/Stellocation).
 The backend implements hashed, time-limited, one-use organisation connection codes,
 per-actor and per-endpoint rate budgets, strict request/response contracts, durable
 tenant-scoped financial idempotency, and a PostgreSQL-backed job queue. Apply
-`db/migrations/005_security_workflows.sql` using `npm run migrate` **before**
+`db/migrations/008_security_workflows.sql` using `npm run migrate` **before**
 deploying the updated server or worker. See
 [security and job runbook](docs/security-workflows.md) for API examples, failure
 recovery, deployment ordering and boundary conditions.
