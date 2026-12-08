@@ -5,7 +5,7 @@ import Fastify, {
   type FastifyRequest,
 } from "fastify";
 import { z } from "zod";
-import { notificationChannels, notificationEvents, type NotificationService } from "./notifications.js";
+import { notificationChannels, type NotificationService } from "./notifications.js";
 import { type ImmutableAuditService } from "./immutable-audit.js";
 import { type TransactionLifecycleService } from "./transaction-lifecycle.js";
 import { AccessControl, AccessControlError } from "./access-control.js";
@@ -54,7 +54,7 @@ const notificationPreferenceSchema = z.object({
 }).strict();
 const notificationEventSchema = z.object({
   eventId: z.string().min(1).max(160),
-  type: z.enum(notificationEvents),
+  type: z.enum(["approval_rejected", "allocation_expired"]),
 }).strict();
 const memberSchema = z
   .object({

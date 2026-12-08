@@ -7,7 +7,7 @@ export const notificationChannels = ["in_app", "email", "sms"] as const;
 export type NotificationEvent = typeof notificationEvents[number];
 export type NotificationChannel = typeof notificationChannels[number];
 export type NotificationRole = "organization_admin" | "allocation_owner" | "approver" | "requester" | "auditor";
-export type DeliveryStatus = "queued" | "delivering" | "delivered" | "failed";
+export type DeliveryStatus = "queued" | "delivering" | "delivered" | "failed" | "cancelled";
 export interface NotificationPreference {
   organizationId: string;
   memberId: string;
@@ -46,7 +46,7 @@ export interface NotificationStore {
   listRecipients(org: string, roles: NotificationRole[]): Promise<NotificationPreference[]>;
   enqueue(jobs: NotificationJob[]): Promise<void>;
   claimDue(max: number, now: Date): Promise<NotificationJob[]>;
-  finish(id: string, status: "delivered" | "failed" | "queued", attempts: number, retryAt: Date): Promise<void>;
+  finish(id: string, status: "delivered" | "failed" | "queued" | "cancelled", attempts: number, retryAt: Date): Promise<void>;
   inbox(org: string, member: string, limit: number): Promise<NotificationJob[]>;
 }
 
@@ -62,6 +62,10 @@ export class InMemoryNotificationStore implements NotificationStore {
     const key = [p.organizationId, p.memberId, p.channel].join("|");
     const roles = this.preferences.get(key)?.roles ?? [];
     this.preferences.set(key, { ...p, roles });
+    if (!p.enabled)
+      for (const job of this.jobs.values())
+        if (job.organizationId === p.organizationId && job.memberId === p.memberId && job.channel === p.channel && job.status === "queued")
+          job.status = "cancelled";
   }
   public async listRecipients(org: string, roles: NotificationRole[]) {
     return [...this.preferences.values()]
@@ -78,7 +82,7 @@ export class InMemoryNotificationStore implements NotificationStore {
     due.forEach(job => { job.status = "delivering"; });
     return due.map(job => ({ ...job }));
   }
-  public async finish(id: string, status: "delivered" | "failed" | "queued", attempts: number, retryAt: Date) {
+  public async finish(id: string, status: "delivered" | "failed" | "queued" | "cancelled", attempts: number, retryAt: Date) {
     const job = this.jobs.get(id);
     if (job) Object.assign(job, { status, attempts, nextAttemptAt: retryAt.toISOString() });
   }
@@ -99,6 +103,12 @@ export class PostgresNotificationStore implements NotificationStore {
        DO UPDATE SET destination=EXCLUDED.destination, enabled=EXCLUDED.enabled, updated_at=NOW()`,
       [p.organizationId, p.memberId, p.channel, p.destination ?? null, p.enabled],
     );
+    if (!p.enabled)
+      await this.pool.query(
+        `UPDATE notification_jobs SET status='cancelled', updated_at=NOW()
+         WHERE organization_id=$1 AND member_id=$2 AND channel=$3 AND status='queued'`,
+        [p.organizationId, p.memberId, p.channel],
+      );
   }
   public async listRecipients(org: string, roles: NotificationRole[]) {
     const result = await this.pool.query<{
@@ -145,7 +155,7 @@ export class PostgresNotificationStore implements NotificationStore {
     return result.rows.map(job => ({ ...job, destination: job.destination ?? undefined,
       nextAttemptAt: job.nextAttemptAt.toISOString(), createdAt: job.createdAt.toISOString() }));
   }
-  public async finish(id: string, status: "delivered" | "failed" | "queued", attempts: number, retryAt: Date) {
+  public async finish(id: string, status: "delivered" | "failed" | "queued" | "cancelled", attempts: number, retryAt: Date) {
     await this.pool.query(
       "UPDATE notification_jobs SET status=$2, attempts=$3, next_attempt_at=$4, updated_at=NOW() WHERE id=$1",
       [id,status,attempts,retryAt.toISOString()],

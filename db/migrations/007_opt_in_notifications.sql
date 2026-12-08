@@ -16,7 +16,7 @@ CREATE TABLE notification_jobs (
     ('approval_requested','approval_rejected','allocation_expired','settlement_confirmed')),
   channel TEXT NOT NULL CHECK (channel IN ('in_app','email','sms')),
   destination TEXT,
-  status TEXT NOT NULL CHECK (status IN ('queued','delivering','delivered','failed')),
+  status TEXT NOT NULL CHECK (status IN ('queued','delivering','delivered','failed','cancelled')),
   attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts BETWEEN 0 AND 5),
   next_attempt_at TIMESTAMPTZ NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),

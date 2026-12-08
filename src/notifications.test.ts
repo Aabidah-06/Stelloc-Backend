@@ -54,3 +54,15 @@ test("external channels require explicit opt-in and a destination", async () => 
   await assert.rejects(service.subscribe({ organizationId: org, memberId: approver,
     channel: "sms", enabled: true }), /destination/);
 });
+
+test("opting out cancels an undelivered notification", async () => {
+  const store = new InMemoryNotificationStore();
+  const service = new NotificationService(store);
+  await service.subscribe({ organizationId: org, memberId: approver, channel: "in_app", enabled: true });
+  store.setMemberRoles(org, approver, ["approver"]);
+  await service.enqueueForEvent(org, "event-cancel", "approval_requested");
+  await service.subscribe({ organizationId: org, memberId: approver, channel: "in_app", enabled: false });
+  await service.dispatch();
+  const inbox = await service.inbox(org, approver);
+  assert.equal(inbox[0]?.status, "cancelled");
+});

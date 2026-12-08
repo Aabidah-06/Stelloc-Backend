@@ -67,3 +67,19 @@ test("tenant-scoped preference, notification inbox, audit export and lifecycle e
     headers: { authorization: "Bearer " + key, "x-stelloc-organization-id": otherOrg } });
   assert.equal(denied.statusCode, 403);
 });
+
+test("an administrator cannot forge a chain-settlement notification", async t => {
+  const organizations = new OrganizationRepository();
+  organizations.addOrganization({ id: org, name: "Test organization" });
+  organizations.addMember({ id: member, organizationId: org, stellarAddress: "G" + "A".repeat(55), displayName: "Reviewer" });
+  organizations.grantRole(member, "organization_admin");
+  const app = buildApp(config, {
+    accessControl: new AccessControl(config),
+    notifications: new NotificationService(new InMemoryNotificationStore()),
+    organizations,
+  });
+  t.after(() => app.close());
+  const response = await app.inject({ method: "POST", url: "/v1/notifications/events",
+    headers, payload: { eventId: "forged", type: "settlement_confirmed" } });
+  assert.equal(response.statusCode, 400);
+});
