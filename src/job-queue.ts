@@ -6,16 +6,32 @@ import type { WalletTransactionSubmissionService } from "./wallet-transaction-su
 import type { AlertSink, OperationalAlert } from "./operations.js";
 
 const jobInputSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("audit-index"), payload: z.object({}).strict() }).strict(),
-  z.object({ type: z.literal("transaction-reconcile"), payload: z.object({ transactionHash: z.string().regex(/^[0-9a-f]{64}$/i) }).strict() }).strict(),
-  z.object({ type: z.literal("alert-notification"), payload: z.object({
-    service: z.literal("stelloc-backend"),
-    severity: z.literal("critical"),
-    dependency: z.enum(["database", "stellar_rpc"]),
-    operation: z.string().min(1).max(80),
-    occurredAt: z.string().datetime(),
-    message: z.string().max(240),
-  }).strict() }).strict(),
+  z
+    .object({ type: z.literal("audit-index"), payload: z.object({}).strict() })
+    .strict(),
+  z
+    .object({
+      type: z.literal("transaction-reconcile"),
+      payload: z
+        .object({ transactionHash: z.string().regex(/^[0-9a-f]{64}$/i) })
+        .strict(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("alert-notification"),
+      payload: z
+        .object({
+          service: z.literal("stelloc-backend"),
+          severity: z.literal("critical"),
+          dependency: z.enum(["database", "stellar_rpc"]),
+          operation: z.string().min(1).max(80),
+          occurredAt: z.string().datetime(),
+          message: z.string().max(240),
+        })
+        .strict(),
+    })
+    .strict(),
 ]);
 export type JobInput = z.infer<typeof jobInputSchema>;
 export type JobType = JobInput["type"];
@@ -43,16 +59,20 @@ export interface JobStore {
 }
 export class MemoryJobStore implements JobStore {
   readonly jobs = new Map<string, BackgroundJob>();
-  async enqueue(job: BackgroundJob) { this.jobs.set(job.id, job); }
+  async enqueue(job: BackgroundJob) {
+    this.jobs.set(job.id, job);
+  }
   async get(id: string, organizationId: string) {
     const job = this.jobs.get(id);
     return job?.organizationId === organizationId ? { ...job } : undefined;
   }
   async claim() {
     const now = Date.now();
-    const job = [...this.jobs.values()].find((entry) =>
-      (entry.status === "pending" && entry.availableAt <= now) ||
-      (entry.status === "running" && (entry.lockedUntil ?? Infinity) <= now));
+    const job = [...this.jobs.values()].find(
+      (entry) =>
+        (entry.status === "pending" && entry.availableAt <= now) ||
+        (entry.status === "running" && (entry.lockedUntil ?? Infinity) <= now),
+    );
     if (!job) return undefined;
     job.status = "running";
     job.attempts++;
@@ -71,12 +91,18 @@ export class MemoryJobStore implements JobStore {
     if (!existing) return;
     existing.errorCode = errorCode;
     existing.status = job.attempts >= job.maxAttempts ? "dead" : "pending";
-    existing.availableAt = Date.now() + Math.min(60_000, 1000 * 2 ** job.attempts);
+    existing.availableAt =
+      Date.now() + Math.min(60_000, 1000 * 2 ** job.attempts);
     existing.lockedUntil = undefined;
   }
   async retryDead(id: string, organizationId: string) {
     const entry = this.jobs.get(id);
-    if (!entry || entry.organizationId !== organizationId || entry.status !== "dead") return false;
+    if (
+      !entry ||
+      entry.organizationId !== organizationId ||
+      entry.status !== "dead"
+    )
+      return false;
     entry.status = "pending";
     entry.attempts = 0;
     entry.availableAt = Date.now();
@@ -88,23 +114,39 @@ export class PostgresJobStore implements JobStore {
   constructor(private readonly pool: Pool) {}
   private map(row: Record<string, unknown>): BackgroundJob {
     return {
-      id: String(row.id), organizationId: String(row.organization_id),
-      type: row.type as JobType, payload: row.payload, status: row.status as JobStatus,
-      attempts: Number(row.attempts), maxAttempts: Number(row.max_attempts),
+      id: String(row.id),
+      organizationId: String(row.organization_id),
+      type: row.type as JobType,
+      payload: row.payload,
+      status: row.status as JobStatus,
+      attempts: Number(row.attempts),
+      maxAttempts: Number(row.max_attempts),
       availableAt: new Date(row.available_at as string).getTime(),
-      lockedUntil: row.locked_until ? new Date(row.locked_until as string).getTime() : undefined,
-      result: row.result, errorCode: row.error_code ? String(row.error_code) : undefined,
+      lockedUntil: row.locked_until
+        ? new Date(row.locked_until as string).getTime()
+        : undefined,
+      result: row.result,
+      errorCode: row.error_code ? String(row.error_code) : undefined,
     };
   }
   async enqueue(job: BackgroundJob) {
     await this.pool.query(
       `INSERT INTO background_jobs (id, organization_id, type, payload, status, attempts, max_attempts, available_at)
        VALUES ($1, $2, $3, $4::jsonb, 'pending', 0, $5, NOW())`,
-      [job.id, job.organizationId, job.type, JSON.stringify(job.payload), job.maxAttempts],
+      [
+        job.id,
+        job.organizationId,
+        job.type,
+        JSON.stringify(job.payload),
+        job.maxAttempts,
+      ],
     );
   }
   async get(id: string, organizationId: string) {
-    const result = await this.pool.query(`SELECT * FROM background_jobs WHERE id = $1 AND organization_id = $2`, [id, organizationId]);
+    const result = await this.pool.query(
+      `SELECT * FROM background_jobs WHERE id = $1 AND organization_id = $2`,
+      [id, organizationId],
+    );
     return result.rows[0] ? this.map(result.rows[0]) : undefined;
   }
   async claim() {
@@ -155,11 +197,24 @@ export class JobQueue {
   async enqueue(organizationId: string, input: JobInput) {
     const parsed = jobInputSchema.parse(input);
     const id = randomUUID();
-    await this.store.enqueue({ id, organizationId, type: parsed.type, payload: parsed.payload, status: "pending", attempts: 0, maxAttempts: 5, availableAt: Date.now() });
+    await this.store.enqueue({
+      id,
+      organizationId,
+      type: parsed.type,
+      payload: parsed.payload,
+      status: "pending",
+      attempts: 0,
+      maxAttempts: 5,
+      availableAt: Date.now(),
+    });
     return { id, status: "pending" as const };
   }
-  async get(id: string, organizationId: string) { return this.store.get(id, organizationId); }
-  async retryDead(id: string, organizationId: string) { return this.store.retryDead(id, organizationId); }
+  async get(id: string, organizationId: string) {
+    return this.store.get(id, organizationId);
+  }
+  async retryDead(id: string, organizationId: string) {
+    return this.store.retryDead(id, organizationId);
+  }
   async runOnce(handlers: {
     auditIndexer: VaultAuditIndexer;
     submissions: WalletTransactionSubmissionService;
@@ -168,11 +223,20 @@ export class JobQueue {
     const job = await this.store.claim();
     if (!job) return false;
     try {
-      const input = jobInputSchema.parse({ type: job.type, payload: job.payload });
+      const input = jobInputSchema.parse({
+        type: job.type,
+        payload: job.payload,
+      });
       let result: unknown;
       switch (input.type) {
-        case "audit-index": result = await handlers.auditIndexer.sync(); break;
-        case "transaction-reconcile": result = await handlers.submissions.status(input.payload.transactionHash); break;
+        case "audit-index":
+          result = await handlers.auditIndexer.sync();
+          break;
+        case "transaction-reconcile":
+          result = await handlers.submissions.status(
+            input.payload.transactionHash,
+          );
+          break;
         case "alert-notification":
           if (!handlers.alertSink) throw new Error("Alert sink unavailable");
           await handlers.alertSink(input.payload as OperationalAlert);

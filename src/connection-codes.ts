@@ -24,27 +24,58 @@ export interface ConnectionCode {
 }
 export interface ConnectionCodeStore {
   issue(record: ConnectionCode): Promise<void>;
-  redeem(hash: string, targetMemberId: string): Promise<Pick<ConnectionCode, "organizationId" | "targetMemberId"> | undefined>;
-  revoke(id: string, organizationId: string, actorMemberId: string): Promise<boolean>;
+  redeem(
+    hash: string,
+    targetMemberId: string,
+  ): Promise<
+    Pick<ConnectionCode, "organizationId" | "targetMemberId"> | undefined
+  >;
+  revoke(
+    id: string,
+    organizationId: string,
+    actorMemberId: string,
+  ): Promise<boolean>;
 }
 export class InMemoryConnectionCodeStore implements ConnectionCodeStore {
   readonly records = new Map<string, ConnectionCode>();
   readonly events: Array<{ id: string; type: string; actor?: string }> = [];
   async issue(record: ConnectionCode) {
     this.records.set(record.id, record);
-    this.events.push({ id: record.id, type: "issued", actor: record.createdBy });
+    this.events.push({
+      id: record.id,
+      type: "issued",
+      actor: record.createdBy,
+    });
   }
   async redeem(hash: string, targetMemberId: string) {
-    const record = [...this.records.values()].find((value) => value.hash === hash);
-    if (!record || record.targetMemberId !== targetMemberId || record.expiresAt.getTime() <= Date.now() || record.revokedAt || record.redeemedAt)
+    const record = [...this.records.values()].find(
+      (value) => value.hash === hash,
+    );
+    if (
+      !record ||
+      record.targetMemberId !== targetMemberId ||
+      record.expiresAt.getTime() <= Date.now() ||
+      record.revokedAt ||
+      record.redeemedAt
+    )
       return undefined;
     record.redeemedAt = new Date();
-    this.events.push({ id: record.id, type: "redeemed", actor: targetMemberId });
+    this.events.push({
+      id: record.id,
+      type: "redeemed",
+      actor: targetMemberId,
+    });
     return { organizationId: record.organizationId, targetMemberId };
   }
   async revoke(id: string, organizationId: string, actorMemberId: string) {
     const record = this.records.get(id);
-    if (!record || record.organizationId !== organizationId || record.revokedAt || record.redeemedAt) return false;
+    if (
+      !record ||
+      record.organizationId !== organizationId ||
+      record.revokedAt ||
+      record.redeemedAt
+    )
+      return false;
     record.revokedAt = new Date();
     this.events.push({ id, type: "revoked", actor: actorMemberId });
     return true;
@@ -60,7 +91,14 @@ export class PostgresConnectionCodeStore implements ConnectionCodeStore {
         `INSERT INTO organization_connection_codes
            (id, organization_id, target_member_id, created_by, code_hash, expires_at)
          VALUES ($1, $2, $3, $4, $5, $6)`,
-        [record.id, record.organizationId, record.targetMemberId, record.createdBy, record.hash, record.expiresAt],
+        [
+          record.id,
+          record.organizationId,
+          record.targetMemberId,
+          record.createdBy,
+          record.hash,
+          record.expiresAt,
+        ],
       );
       await client.query(
         `INSERT INTO connection_code_events (id, code_id, organization_id, event_type, actor_member_id)
@@ -68,14 +106,22 @@ export class PostgresConnectionCodeStore implements ConnectionCodeStore {
         [randomUUID(), record.id, record.organizationId, record.createdBy],
       );
       await client.query("COMMIT");
-    } catch (error) { await client.query("ROLLBACK"); throw error; }
-    finally { client.release(); }
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
   }
   async redeem(hash: string, targetMemberId: string) {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      const result = await client.query<{ id: string; organization_id: string; target_member_id: string }>(
+      const result = await client.query<{
+        id: string;
+        organization_id: string;
+        target_member_id: string;
+      }>(
         `UPDATE organization_connection_codes SET redeemed_at = NOW()
          WHERE code_hash = $1 AND target_member_id = $2
            AND redeemed_at IS NULL AND revoked_at IS NULL AND expires_at > NOW()
@@ -83,15 +129,25 @@ export class PostgresConnectionCodeStore implements ConnectionCodeStore {
         [hash, targetMemberId],
       );
       const record = result.rows[0];
-      if (record) await client.query(
-        `INSERT INTO connection_code_events (id, code_id, organization_id, event_type, actor_member_id)
+      if (record)
+        await client.query(
+          `INSERT INTO connection_code_events (id, code_id, organization_id, event_type, actor_member_id)
          VALUES ($1, $2, $3, 'redeemed', $4)`,
-        [randomUUID(), record.id, record.organization_id, targetMemberId],
-      );
+          [randomUUID(), record.id, record.organization_id, targetMemberId],
+        );
       await client.query("COMMIT");
-      return record ? { organizationId: record.organization_id, targetMemberId: record.target_member_id } : undefined;
-    } catch (error) { await client.query("ROLLBACK"); throw error; }
-    finally { client.release(); }
+      return record
+        ? {
+            organizationId: record.organization_id,
+            targetMemberId: record.target_member_id,
+          }
+        : undefined;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
   }
   async revoke(id: string, organizationId: string, actorMemberId: string) {
     const client = await this.pool.connect();
@@ -103,43 +159,94 @@ export class PostgresConnectionCodeStore implements ConnectionCodeStore {
          RETURNING id`,
         [id, organizationId],
       );
-      if (result.rowCount) await client.query(
-        `INSERT INTO connection_code_events (id, code_id, organization_id, event_type, actor_member_id)
+      if (result.rowCount)
+        await client.query(
+          `INSERT INTO connection_code_events (id, code_id, organization_id, event_type, actor_member_id)
          VALUES ($1, $2, $3, 'revoked', $4)`,
-        [randomUUID(), id, organizationId, actorMemberId],
-      );
+          [randomUUID(), id, organizationId, actorMemberId],
+        );
       await client.query("COMMIT");
       return Boolean(result.rowCount);
-    } catch (error) { await client.query("ROLLBACK"); throw error; }
-    finally { client.release(); }
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 }
 export class ConnectionCodeService {
-  constructor(private readonly store: ConnectionCodeStore, private readonly organizations: OrganizationStore) {}
+  constructor(
+    private readonly store: ConnectionCodeStore,
+    private readonly organizations: OrganizationStore,
+  ) {}
   private async requireAdmin(principal: AuthenticatedPrincipal) {
-    if (!(await this.organizations.hasRole(principal.memberId, "organization_admin")))
-      throw new ConnectionCodeError("ORGANIZATION_ADMIN_REQUIRED", "Only an organization administrator may manage connection codes");
+    if (
+      !(await this.organizations.hasRole(
+        principal.memberId,
+        "organization_admin",
+      ))
+    )
+      throw new ConnectionCodeError(
+        "ORGANIZATION_ADMIN_REQUIRED",
+        "Only an organization administrator may manage connection codes",
+      );
   }
-  async issue(principal: AuthenticatedPrincipal, targetMemberId: string, ttlMinutes: number) {
+  async issue(
+    principal: AuthenticatedPrincipal,
+    targetMemberId: string,
+    ttlMinutes: number,
+  ) {
     await this.requireAdmin(principal);
     const member = await this.organizations.getMember(targetMemberId);
     if (!member || member.organizationId !== principal.organizationId)
-      throw new ConnectionCodeError("MEMBER_NOT_FOUND", "The member does not exist in this organization", 404);
+      throw new ConnectionCodeError(
+        "MEMBER_NOT_FOUND",
+        "The member does not exist in this organization",
+        404,
+      );
     const code = randomBytes(32).toString("base64url");
     const id = randomUUID();
     const expiresAt = new Date(Date.now() + ttlMinutes * 60_000);
-    await this.store.issue({ id, organizationId: principal.organizationId, targetMemberId, createdBy: principal.memberId, hash: codeHash(code), expiresAt });
+    await this.store.issue({
+      id,
+      organizationId: principal.organizationId,
+      targetMemberId,
+      createdBy: principal.memberId,
+      hash: codeHash(code),
+      expiresAt,
+    });
     return { id, code, expiresAt: expiresAt.toISOString() };
   }
   async redeem(code: string, targetMemberId: string) {
     const record = await this.store.redeem(codeHash(code), targetMemberId);
-    if (!record) throw new ConnectionCodeError("CONNECTION_CODE_INVALID", "Connection code is invalid or expired");
-    return { organizationId: record.organizationId, memberId: record.targetMemberId, connected: true };
+    if (!record)
+      throw new ConnectionCodeError(
+        "CONNECTION_CODE_INVALID",
+        "Connection code is invalid or expired",
+      );
+    return {
+      organizationId: record.organizationId,
+      memberId: record.targetMemberId,
+      connected: true,
+    };
   }
   async revoke(principal: AuthenticatedPrincipal, id: string) {
     await this.requireAdmin(principal);
-    if (!(await this.store.revoke(id, principal.organizationId, principal.memberId)))
-      throw new ConnectionCodeError("CONNECTION_CODE_NOT_FOUND", "Connection code not found", 404);
+    if (
+      !(await this.store.revoke(
+        id,
+        principal.organizationId,
+        principal.memberId,
+      ))
+    )
+      throw new ConnectionCodeError(
+        "CONNECTION_CODE_NOT_FOUND",
+        "Connection code not found",
+        404,
+      );
   }
 }
-function codeHash(value: string) { return createHash("sha256").update(value).digest("hex"); }
+function codeHash(value: string) {
+  return createHash("sha256").update(value).digest("hex");
+}
