@@ -224,7 +224,7 @@ export class WalletTransactionSubmissionService {
       submitted = await this.soroban.sendTransaction(transaction);
       if (submitted.status === "ERROR") {
         await this.lifecycle?.advance(transactionHash, "failed");
-        const rejected = { ...reserved, submissionStatus: "ERROR", confirmationState: "failed" as const, lifecycleStage: "failed" as const };
+        const rejected: SubmittedWalletTransaction = { ...reserved, submissionStatus: "ERROR", confirmationState: "failed", lifecycleStage: "failed" };
         await this.store.save(rejected);
         return rejected;
       }
