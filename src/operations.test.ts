@@ -57,20 +57,23 @@ test("deduplicates repeated alerts during the cooldown while retaining metrics",
   );
 });
 
-test("exports operational latency, transaction state, indexer lag and abuse metrics", async () => {
-  const alerts: OperationalAlert[] = [];
-  const monitor = new OperationalMonitor({
-    alertSink: async (alert) => { alerts.push(alert); },
-  });
+test("exports operational latency, transaction state and indexer metrics", () => {
+  const monitor = new OperationalMonitor();
   monitor.recordHttpLatency("POST", "/v1/vault/transactions", 83);
   monitor.recordTransactionState("pending");
   monitor.recordIndexerLagSeconds(7);
-  await monitor.recordAbuse("rate_limit");
+  monitor.recordAbuse("financial", "rate_limited");
   const metrics = monitor.renderPrometheus();
   assert.match(metrics, /stelloc_http_duration_seconds_count.* 1/);
   assert.match(metrics, /stelloc_transaction_states_total.*pending.* 1/);
   assert.match(metrics, /stelloc_indexer_lag_seconds 7/);
-  assert.match(metrics, /stelloc_abuse_events_total.*rate_limit.* 1/);
-  assert.equal(alerts[0]?.dependency, "security");
-  assert.doesNotMatch(JSON.stringify(alerts), /connection refused|Bearer /);
+  assert.match(metrics, /stelloc_abuse_events_total.*financial.*rate_limited.* 1/);
+});
+
+test("security alerts do not include raw error details", async () => {
+  const alerts: OperationalAlert[] = [];
+  const monitor = new OperationalMonitor({ alertSink: async (alert) => { alerts.push(alert); } });
+  await monitor.recordDependencyFailure("security", "rate_limit", new Error("Bearer secret-token"));
+  assert.equal(alerts.length, 1);
+  assert.doesNotMatch(JSON.stringify(alerts), /secret-token/);
 });

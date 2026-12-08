@@ -33,6 +33,7 @@ export class OperationalMonitor {
   private readonly lastAlertAt = new Map<string, number>();
   private readonly alertCooldownMs: number;
   private readonly now: () => Date;
+  private readonly indexerGauges = new Map<string, number>();
   private readonly alertSink?: AlertSink;
 
   public constructor(options: OperationalMonitorOptions = {}) {
@@ -41,13 +42,28 @@ export class OperationalMonitor {
     this.now = options.now ?? (() => new Date());
   }
 
+  public recordAbuse(category: string, outcome: string) {
+    // Only bounded, server-defined labels; never put tokens, IP addresses or codes in metrics.
+    this.increment("abuse|" + category + "|" + outcome);
+  }
+
+  public recordIndexerProgress(indexed: number, pages: number, lagLedgers?: number) {
+    this.incrementBy("indexer|events", indexed);
+    this.incrementBy("indexer|pages", pages);
+    if (lagLedgers !== undefined) this.indexerGauges.set("lag_ledgers", lagLedgers);
+  }
+
+  public recordNotificationDelivery(channel: string, outcome: "delivered" | "failed" | "retried") {
+    this.increment("notification|" + channel + "|" + outcome);
+  }
+
   public recordHttpResponse(method: string, route: string, statusCode: number) {
     const statusClass = `${Math.floor(statusCode / 100)}xx`;
     this.increment(`http|${method.toUpperCase()}|${route}|${statusClass}`);
   }
 
   public recordHttpLatency(method: string, route: string, elapsedMs: number) {
-    const seconds = Math.max(0, elapsedMs / 1_000);
+    const seconds = Math.max(0, elapsedMs / 1000);
     const key = method.toUpperCase() + "|" + route;
     this.increment("latency_count|" + key);
     this.counters.set("latency_sum|" + key, (this.counters.get("latency_sum|" + key) ?? 0) + seconds);
@@ -61,12 +77,7 @@ export class OperationalMonitor {
   }
 
   public recordIndexerLagSeconds(seconds: number) {
-    if (Number.isFinite(seconds) && seconds >= 0) this.counters.set("indexer_lag", seconds);
-  }
-
-  public async recordAbuse(kind: "rate_limit" | "blocked_origin"): Promise<void> {
-    this.increment("abuse|" + kind);
-    await this.recordDependencyFailure("security", kind, "Abusive request blocked");
+    if (Number.isFinite(seconds) && seconds >= 0) this.indexerGauges.set("lag_seconds", seconds);
   }
 
   public async recordDependencyFailure(
@@ -87,7 +98,7 @@ export class OperationalMonitor {
       return;
 
     this.lastAlertAt.set(key, now.getTime());
-    // Never relay vendor error text: it can contain credentials or URLs.
+    // Dependency error details may leak secrets or account identifiers.
     void error;
     const message = "Operational dependency or security control reported a failure";
     try {
@@ -139,31 +150,61 @@ export class OperationalMonitor {
         `stelloc_alert_delivery_total${metricLabels({ dependency: dependency!, outcome: outcome! })} ${value}`,
       );
     }
-    lines.push("# HELP stelloc_http_duration_seconds HTTP response time.");
-    lines.push("# TYPE stelloc_http_duration_seconds histogram");
-    lines.push("# HELP stelloc_transaction_states_total Transaction states observed.");
-    lines.push("# TYPE stelloc_transaction_states_total counter");
-    lines.push("# HELP stelloc_abuse_events_total Blocked potentially abusive requests.");
+    lines.push("# HELP stelloc_abuse_events_total Blocked API abuse events.");
     lines.push("# TYPE stelloc_abuse_events_total counter");
     for (const [key, value] of [...this.counters.entries()].sort()) {
-      const [kind, first, second, third] = key.split("|");
-      // Emit complete, cumulative bucket series including +Inf for every route.
+      const [kind, category, outcome] = key.split("|");
+      if (kind !== "abuse") continue;
+      lines.push(
+        `stelloc_abuse_events_total${metricLabels({ category: category!, outcome: outcome! })} ${value}`,
+      );
+    }
+    lines.push("# HELP stelloc_indexer_events_total Indexed Stellar events.");
+    lines.push("# TYPE stelloc_indexer_events_total counter");
+    lines.push("stelloc_indexer_events_total " + (this.counters.get("indexer|events") ?? 0));
+    lines.push("# HELP stelloc_indexer_pages_total Indexed event pages.");
+    lines.push("# TYPE stelloc_indexer_pages_total counter");
+    lines.push("stelloc_indexer_pages_total " + (this.counters.get("indexer|pages") ?? 0));
+    lines.push("# HELP stelloc_indexer_lag_ledgers Current index lag in Stellar ledgers.");
+    lines.push("# TYPE stelloc_indexer_lag_ledgers gauge");
+    lines.push("stelloc_indexer_lag_ledgers " + (this.indexerGauges.get("lag_ledgers") ?? 0));
+    lines.push("# HELP stelloc_notification_delivery_total Notification delivery outcomes.");
+    lines.push("# TYPE stelloc_notification_delivery_total counter");
+    for (const [key, value] of [...this.counters.entries()].sort()) {
+      const [kind, channel, outcome] = key.split("|");
+      if (kind === "notification") lines.push(
+        "stelloc_notification_delivery_total" + metricLabels({ channel: channel!, outcome: outcome! }) + " " + value,
+      );
+    }
+    lines.push("# HELP stelloc_http_duration_seconds HTTP response duration.");
+    lines.push("# TYPE stelloc_http_duration_seconds histogram");
+    lines.push("# HELP stelloc_transaction_states_total Observed transaction states.");
+    lines.push("# TYPE stelloc_transaction_states_total counter");
+    for (const [key, value] of [...this.counters.entries()].sort()) {
+      const [kind, method, route] = key.split("|");
       if (kind === "latency_count") {
         for (const limit of [0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10]) {
-          const count = this.counters.get("latency_bucket|" + first + "|" + second + "|" + limit) ?? 0;
-          lines.push("stelloc_http_duration_seconds_bucket" + metricLabels({ method: first!, route: second!, le: String(limit) }) + " " + count);
+          const count = this.counters.get("latency_bucket|" + method + "|" + route + "|" + limit) ?? 0;
+          lines.push("stelloc_http_duration_seconds_bucket" + metricLabels({ method: method!, route: route!, le: String(limit) }) + " " + count);
         }
-        lines.push("stelloc_http_duration_seconds_bucket" + metricLabels({ method: first!, route: second!, le: "+Inf" }) + " " + value);
+        lines.push("stelloc_http_duration_seconds_bucket" + metricLabels({ method: method!, route: route!, le: "+Inf" }) + " " + value);
+        lines.push("stelloc_http_duration_seconds_count" + metricLabels({ method: method!, route: route! }) + " " + value);
       }
-      if (kind === "latency_count") lines.push("stelloc_http_duration_seconds_count" + metricLabels({ method: first!, route: second! }) + " " + value);
-      if (kind === "latency_sum") lines.push("stelloc_http_duration_seconds_sum" + metricLabels({ method: first!, route: second! }) + " " + value);
-      if (kind === "transaction") lines.push("stelloc_transaction_states_total" + metricLabels({ state: first! }) + " " + value);
-      if (kind === "abuse") lines.push("stelloc_abuse_events_total" + metricLabels({ kind: first! }) + " " + value);
+      if (kind === "latency_sum")
+        lines.push("stelloc_http_duration_seconds_sum" + metricLabels({ method: method!, route: route! }) + " " + value);
+      if (kind === "transaction")
+        lines.push("stelloc_transaction_states_total" + metricLabels({ state: method! }) + " " + value);
     }
-    lines.push("# HELP stelloc_indexer_lag_seconds Age of latest indexed ledger event.");
-    lines.push("# TYPE stelloc_indexer_lag_seconds gauge");
-    if (this.counters.has("indexer_lag")) lines.push("stelloc_indexer_lag_seconds " + this.counters.get("indexer_lag"));
+    if (this.indexerGauges.has("lag_seconds")) {
+      lines.push("# HELP stelloc_indexer_lag_seconds Age of the latest indexed ledger event.");
+      lines.push("# TYPE stelloc_indexer_lag_seconds gauge");
+      lines.push("stelloc_indexer_lag_seconds " + this.indexerGauges.get("lag_seconds"));
+    }
     return `${lines.join("\n")}\n`;
+  }
+
+  private incrementBy(key: string, amount: number) {
+    this.counters.set(key, (this.counters.get(key) ?? 0) + amount);
   }
 
   private increment(key: string) {
