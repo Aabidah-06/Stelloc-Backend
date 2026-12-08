@@ -31,8 +31,15 @@ export interface ApprovalAuthority {
 }
 
 export interface OrganizationStore {
-  getMember(memberId: string, organizationId?: string): Promise<Member | undefined>;
-  hasRole(memberId: string, role: MemberRole, organizationId?: string): Promise<boolean>;
+  getMember(
+    memberId: string,
+    organizationId?: string,
+  ): Promise<Member | undefined>;
+  hasRole(
+    memberId: string,
+    role: MemberRole,
+    organizationId?: string,
+  ): Promise<boolean>;
   hasActiveApprovalAuthority(input: {
     organizationId: string;
     memberId: string;
@@ -128,7 +135,9 @@ export class OrganizationRepository implements OrganizationAdministrationStore {
       );
     authority.active = false;
   }
-  public async recordAdministrationEvent(event: AdministrationEvent): Promise<void> {
+  public async recordAdministrationEvent(
+    event: AdministrationEvent,
+  ): Promise<void> {
     this.administrationEvents.push(event);
   }
 
@@ -141,12 +150,17 @@ export class OrganizationRepository implements OrganizationAdministrationStore {
     organizationId?: string,
   ): Promise<Member | undefined> {
     const member = this.members.get(memberId);
-    return member && (!organizationId || member.organizationId === organizationId)
+    return member &&
+      (!organizationId || member.organizationId === organizationId)
       ? member
       : undefined;
   }
 
-  public async hasRole(memberId: string, role: MemberRole, organizationId?: string): Promise<boolean> {
+  public async hasRole(
+    memberId: string,
+    role: MemberRole,
+    organizationId?: string,
+  ): Promise<boolean> {
     const member = this.members.get(memberId);
     if (!member || (organizationId && member.organizationId !== organizationId))
       return false;
@@ -180,7 +194,10 @@ export class OrganizationRepository implements OrganizationAdministrationStore {
 
 export class PostgresOrganizationRepository implements OrganizationAdministrationStore {
   public constructor(private readonly pool: import("pg").Pool) {}
-  public async getMember(memberId: string, organizationId?: string): Promise<Member | undefined> {
+  public async getMember(
+    memberId: string,
+    organizationId?: string,
+  ): Promise<Member | undefined> {
     const result = await this.pool.query<Member>(
       `SELECT id, organization_id AS "organizationId", stellar_address AS "stellarAddress",
          display_name AS "displayName" FROM members
@@ -189,7 +206,11 @@ export class PostgresOrganizationRepository implements OrganizationAdministratio
     );
     return result.rows[0];
   }
-  public async hasRole(memberId: string, role: MemberRole, organizationId?: string): Promise<boolean> {
+  public async hasRole(
+    memberId: string,
+    role: MemberRole,
+    organizationId?: string,
+  ): Promise<boolean> {
     const result = await this.pool.query(
       `SELECT 1 FROM member_roles r JOIN members m
         ON r.member_id = m.id AND r.organization_id = m.organization_id
@@ -253,7 +274,10 @@ export class PostgresOrganizationRepository implements OrganizationAdministratio
           [event.organizationId, memberId, role],
         );
         if ((existing.rowCount ?? 0) === 0)
-          throw new OrganizationError("MEMBER_NOT_FOUND", "Member not found in organization");
+          throw new OrganizationError(
+            "MEMBER_NOT_FOUND",
+            "Member not found in organization",
+          );
       }
       await client.query(
         `INSERT INTO organization_administration_events

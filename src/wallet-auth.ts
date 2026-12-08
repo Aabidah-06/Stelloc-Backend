@@ -49,7 +49,8 @@ export class InMemoryWalletAuthStore implements WalletAuthStore {
   async consumeChallenge(id: string) {
     const challenge = this.challenges.get(id);
     this.challenges.delete(id);
-    if (!challenge || challenge.expiresAt.getTime() <= Date.now()) return undefined;
+    if (!challenge || challenge.expiresAt.getTime() <= Date.now())
+      return undefined;
     return challenge;
   }
 
@@ -59,7 +60,9 @@ export class InMemoryWalletAuthStore implements WalletAuthStore {
 
   async getSession(tokenHash: string) {
     const session = this.sessions.get(tokenHash);
-    return session && session.expiresAt.getTime() > Date.now() ? session : undefined;
+    return session && session.expiresAt.getTime() > Date.now()
+      ? session
+      : undefined;
   }
 
   async revokeSession(tokenHash: string) {
@@ -102,7 +105,12 @@ export class PostgresWalletAuthStore implements WalletAuthStore {
     await this.pool.query(
       `INSERT INTO wallet_auth_sessions
         (token_hash,organization_id,member_id,expires_at) VALUES ($1,$2,$3,$4)`,
-      [session.tokenHash, session.organizationId, session.memberId, session.expiresAt],
+      [
+        session.tokenHash,
+        session.organizationId,
+        session.memberId,
+        session.expiresAt,
+      ],
     );
   }
 
@@ -139,11 +147,19 @@ export class WalletAuthService {
   async challenge(organizationId: string, memberId: string) {
     const member = await this.organizations.getMember(memberId, organizationId);
     if (!member || member.organizationId !== organizationId)
-      throw new WalletAuthError("INVALID_WALLET_IDENTITY", "Wallet identity is not registered", 403);
+      throw new WalletAuthError(
+        "INVALID_WALLET_IDENTITY",
+        "Wallet identity is not registered",
+        403,
+      );
     try {
       Keypair.fromPublicKey(member.stellarAddress);
     } catch {
-      throw new WalletAuthError("INVALID_WALLET_IDENTITY", "Registered wallet address is invalid", 400);
+      throw new WalletAuthError(
+        "INVALID_WALLET_IDENTITY",
+        "Registered wallet address is invalid",
+        400,
+      );
     }
 
     const nonce = randomBytes(32).toString("hex");
@@ -173,13 +189,21 @@ export class WalletAuthService {
   async login(challengeId: string, signature: string) {
     const challenge = await this.store.consumeChallenge(challengeId);
     if (!challenge)
-      throw new WalletAuthError("CHALLENGE_EXPIRED_OR_USED", "Challenge expired or already used");
+      throw new WalletAuthError(
+        "CHALLENGE_EXPIRED_OR_USED",
+        "Challenge expired or already used",
+      );
     const bytes = Buffer.from(signature, "base64");
     if (
       bytes.length !== 64 ||
-      bytes.toString("base64") !== signature.replace(/=+$/, "") + "=".repeat((4 - signature.replace(/=+$/, "").length % 4) % 4)
+      bytes.toString("base64") !==
+        signature.replace(/=+$/, "") +
+          "=".repeat((4 - (signature.replace(/=+$/, "").length % 4)) % 4)
     )
-      throw new WalletAuthError("INVALID_WALLET_SIGNATURE", "Signature must be canonical base64");
+      throw new WalletAuthError(
+        "INVALID_WALLET_SIGNATURE",
+        "Signature must be canonical base64",
+      );
 
     let verified = false;
     try {
@@ -191,15 +215,24 @@ export class WalletAuthService {
       verified = false;
     }
     if (!verified)
-      throw new WalletAuthError("INVALID_WALLET_SIGNATURE", "Signature verification failed");
+      throw new WalletAuthError(
+        "INVALID_WALLET_SIGNATURE",
+        "Signature verification failed",
+      );
 
-    const member = await this.organizations.getMember(challenge.memberId, challenge.organizationId);
+    const member = await this.organizations.getMember(
+      challenge.memberId,
+      challenge.organizationId,
+    );
     if (
       !member ||
       member.organizationId !== challenge.organizationId ||
       member.stellarAddress !== challenge.walletAddress
     )
-      throw new WalletAuthError("WALLET_IDENTITY_REVOKED", "Wallet identity is no longer registered");
+      throw new WalletAuthError(
+        "WALLET_IDENTITY_REVOKED",
+        "Wallet identity is no longer registered",
+      );
     const token = randomBytes(32).toString("base64url");
     const expiresAt = new Date(Date.now() + 15 * 60_000);
     await this.store.createSession({
@@ -221,9 +254,16 @@ export class WalletAuthService {
     if (!token || token.length > 512) return undefined;
     const session = await this.store.getSession(digest(token));
     if (!session) return undefined;
-    const member = await this.organizations.getMember(session.memberId, session.organizationId);
-    if (!member || member.organizationId !== session.organizationId) return undefined;
-    return { organizationId: session.organizationId, memberId: session.memberId };
+    const member = await this.organizations.getMember(
+      session.memberId,
+      session.organizationId,
+    );
+    if (!member || member.organizationId !== session.organizationId)
+      return undefined;
+    return {
+      organizationId: session.organizationId,
+      memberId: session.memberId,
+    };
   }
 
   async logout(token: string): Promise<void> {

@@ -18,7 +18,9 @@ export class AccessControlError extends Error {
 }
 
 export class AccessControl {
-  private readonly principals: Array<AuthenticatedPrincipal & { token: string }>;
+  private readonly principals: Array<
+    AuthenticatedPrincipal & { token: string }
+  >;
 
   public constructor(
     config: AppConfig,
@@ -60,7 +62,9 @@ export class AccessControl {
   }
 }
 
-function parseTokens(value: string): Array<AuthenticatedPrincipal & { token: string }> {
+function parseTokens(
+  value: string,
+): Array<AuthenticatedPrincipal & { token: string }> {
   try {
     const parsed: unknown = JSON.parse(value);
     if (!Array.isArray(parsed) || !parsed.every(validToken)) throw new Error();

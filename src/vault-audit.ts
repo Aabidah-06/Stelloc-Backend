@@ -140,11 +140,19 @@ export class PostgresVaultAuditStore implements VaultAuditStore {
     }
   }
 
-  public async listAllocation(contractId: string, allocationId: string, organizationId?: string) {
+  public async listAllocation(
+    contractId: string,
+    allocationId: string,
+    organizationId?: string,
+  ) {
     return this.list(contractId, "allocation_id", allocationId, organizationId);
   }
 
-  public async listPayment(contractId: string, paymentId: string, organizationId?: string) {
+  public async listPayment(
+    contractId: string,
+    paymentId: string,
+    organizationId?: string,
+  ) {
     return this.list(contractId, "payment_id", paymentId, organizationId);
   }
 

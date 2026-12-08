@@ -21,9 +21,10 @@ async function migrationFile(name: string) {
 }
 
 async function appliedMigrations(client: PoolClient) {
-  const result = await client.query<{ filename: string; checksum: string | null }>(
-    "SELECT filename, checksum FROM schema_migrations",
-  );
+  const result = await client.query<{
+    filename: string;
+    checksum: string | null;
+  }>("SELECT filename, checksum FROM schema_migrations");
   return new Map(result.rows.map((row) => [row.filename, row.checksum]));
 }
 

@@ -4,7 +4,11 @@ import { Pool } from "pg";
 
 import { ApprovalAuthorizationService } from "./approval-authorization.js";
 import { AccessControl } from "./access-control.js";
-import { InMemoryWalletAuthStore, PostgresWalletAuthStore, WalletAuthService } from "./wallet-auth.js";
+import {
+  InMemoryWalletAuthStore,
+  PostgresWalletAuthStore,
+  WalletAuthService,
+} from "./wallet-auth.js";
 import { buildApp } from "./app.js";
 import { ConfigurationError, readConfig } from "./config.js";
 import {
@@ -46,7 +50,9 @@ async function start(): Promise<void> {
     const walletAuth = new WalletAuthService(
       config,
       organizations,
-      databasePool ? new PostgresWalletAuthStore(databasePool) : new InMemoryWalletAuthStore(),
+      databasePool
+        ? new PostgresWalletAuthStore(databasePool)
+        : new InMemoryWalletAuthStore(),
     );
     const operationalMonitor = new OperationalMonitor({
       alertSink: config.STELLOC_ALERT_WEBHOOK_URL

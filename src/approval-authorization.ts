@@ -30,13 +30,25 @@ export class ApprovalAuthorizationService {
       input.organizationId,
     );
 
-    if (!(await this.organizations.hasRole(requester.id, "requester", input.organizationId))) {
+    if (
+      !(await this.organizations.hasRole(
+        requester.id,
+        "requester",
+        input.organizationId,
+      ))
+    ) {
       throw new ApprovalAuthorizationError(
         "REQUESTER_ROLE_REQUIRED",
         "The payment requester does not have the requester role",
       );
     }
-    if (!(await this.organizations.hasRole(approver.id, "approver", input.organizationId))) {
+    if (
+      !(await this.organizations.hasRole(
+        approver.id,
+        "approver",
+        input.organizationId,
+      ))
+    ) {
       throw new ApprovalAuthorizationError(
         "APPROVER_ROLE_REQUIRED",
         "The approving member does not have the approver role",

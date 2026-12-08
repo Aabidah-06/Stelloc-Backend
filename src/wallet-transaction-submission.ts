@@ -14,7 +14,10 @@ export interface SubmittedWalletTransaction {
 }
 
 export interface WalletTransactionSubmissionStore {
-  get(idempotencyKey: string, organizationId?: string): Promise<SubmittedWalletTransaction | undefined>;
+  get(
+    idempotencyKey: string,
+    organizationId?: string,
+  ): Promise<SubmittedWalletTransaction | undefined>;
   getByHash(
     transactionHash: string,
     organizationId?: string,
@@ -32,7 +35,8 @@ export class InMemoryWalletTransactionSubmissionStore implements WalletTransacti
 
   public async get(idempotencyKey: string, organizationId?: string) {
     const record = this.records.get(idempotencyKey);
-    return record && (!organizationId || record.organizationId === organizationId)
+    return record &&
+      (!organizationId || record.organizationId === organizationId)
       ? record
       : undefined;
   }
@@ -248,7 +252,11 @@ export class WalletTransactionSubmissionService {
     }
     const confirmationState = await this.confirmationState(transactionHash);
     if (confirmationState !== record.confirmationState) {
-      await this.store.updateConfirmation(transactionHash, confirmationState, organizationId);
+      await this.store.updateConfirmation(
+        transactionHash,
+        confirmationState,
+        organizationId,
+      );
       record.confirmationState = confirmationState;
     }
     return record;

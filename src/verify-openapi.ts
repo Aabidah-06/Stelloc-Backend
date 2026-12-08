@@ -8,8 +8,17 @@ export async function verifyOpenApi(): Promise<void> {
   const spec = JSON.parse(await readFile(path, "utf8")) as {
     openapi: string;
     info: { version: string };
-    paths: Record<string, Record<string, { operationId: string; security: Array<Record<string, unknown>> }>>;
-    components: { schemas: Record<string, unknown>; parameters: Record<string, unknown> };
+    paths: Record<
+      string,
+      Record<
+        string,
+        { operationId: string; security: Array<Record<string, unknown>> }
+      >
+    >;
+    components: {
+      schemas: Record<string, unknown>;
+      parameters: Record<string, unknown>;
+    };
   };
   assert.match(spec.openapi, /^3\.1\./);
   assert.match(spec.info.version, /^1\.[0-9]+\.[0-9]+$/);
@@ -19,7 +28,8 @@ export async function verifyOpenApi(): Promise<void> {
     STELLOC_NETWORK_MODE: "testnet",
     STELLAR_RPC_URL: "https://soroban-testnet.stellar.org",
     STELLAR_NETWORK_PASSPHRASE: "Test SDF Network ; September 2015",
-    STELLOC_VAULT_CONTRACT_ID: "CDCBXLMB3SEFBLAOVKCFTLXV53A2MAUDD2WQ2SHLLN5WMAY4ARRPBPRF",
+    STELLOC_VAULT_CONTRACT_ID:
+      "CDCBXLMB3SEFBLAOVKCFTLXV53A2MAUDD2WQ2SHLLN5WMAY4ARRPBPRF",
     STELLOC_EVENT_START_LEDGER: 1,
   } as AppConfig;
   const routes: string[] = [];
@@ -34,23 +44,40 @@ export async function verifyOpenApi(): Promise<void> {
         const runtimePath = pathName.replace(/\{([^}]+)\}/g, ":$1");
         const key = `${method.toUpperCase()} ${runtimePath}`;
         assert(actual.has(key), `OpenAPI endpoint not registered: ${key}`);
-        assert(!seenOperationIds.has(op.operationId), `Duplicate operationId ${op.operationId}`);
+        assert(
+          !seenOperationIds.has(op.operationId),
+          `Duplicate operationId ${op.operationId}`,
+        );
         seen.add(key);
         seenOperationIds.add(op.operationId);
-        if (pathName.startsWith("/v1/") && !["/v1/auth/challenge", "/v1/auth/sessions"].includes(pathName)) {
+        if (
+          pathName.startsWith("/v1/") &&
+          !["/v1/auth/challenge", "/v1/auth/sessions"].includes(pathName)
+        ) {
           assert(
-            op.security.some((entry) => "BearerAuth" in entry && "OrganizationId" in entry),
+            op.security.some(
+              (entry) => "BearerAuth" in entry && "OrganizationId" in entry,
+            ),
             `Missing two-factor tenant header contract on ${key}`,
           );
         }
       }
     }
-    assert.deepEqual([...seen].sort(), [...actual].sort(), "All runtime routes must be documented");
-    const refs = JSON.stringify(spec).matchAll(/"\$ref": "#\/components\/(schemas|parameters)\/([^"]+)"/g);
+    assert.deepEqual(
+      [...seen].sort(),
+      [...actual].sort(),
+      "All runtime routes must be documented",
+    );
+    const refs = JSON.stringify(spec).matchAll(
+      /"\$ref": "#\/components\/(schemas|parameters)\/([^"]+)"/g,
+    );
     for (const match of refs) {
       const section = match[1] as "schemas" | "parameters";
       const id = match[2]!;
-      assert(id in spec.components[section], `Unknown OpenAPI reference ${section}/${id}`);
+      assert(
+        id in spec.components[section],
+        `Unknown OpenAPI reference ${section}/${id}`,
+      );
     }
   } finally {
     await app.close();

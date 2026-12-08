@@ -15,7 +15,8 @@ const config = {
   STELLOC_NETWORK_MODE: "testnet",
   STELLAR_RPC_URL: "https://soroban-testnet.stellar.org",
   STELLAR_NETWORK_PASSPHRASE: "Test SDF Network ; September 2015",
-  STELLOC_VAULT_CONTRACT_ID: "CDCBXLMB3SEFBLAOVKCFTLXV53A2MAUDD2WQ2SHLLN5WMAY4ARRPBPRF",
+  STELLOC_VAULT_CONTRACT_ID:
+    "CDCBXLMB3SEFBLAOVKCFTLXV53A2MAUDD2WQ2SHLLN5WMAY4ARRPBPRF",
   STELLOC_EVENT_START_LEDGER: 1,
 } as AppConfig;
 
@@ -43,7 +44,10 @@ test("wallet login, viewer permissions and logout follow the complete session li
   });
   t.after(() => app.close());
 
-  const anonymous = await app.inject({ method: "GET", url: "/v1/audit/allocations/1" });
+  const anonymous = await app.inject({
+    method: "GET",
+    url: "/v1/audit/allocations/1",
+  });
   assert.equal(anonymous.statusCode, 401);
 
   const challenge = await app.inject({
@@ -83,19 +87,28 @@ test("wallet login, viewer permissions and logout follow the complete session li
   });
   assert.equal(forbidden.statusCode, 403);
   assert.equal(
-    (await app.inject({ method: "POST", url: "/v1/auth/logout", headers })).statusCode,
+    (await app.inject({ method: "POST", url: "/v1/auth/logout", headers }))
+      .statusCode,
     204,
   );
   assert.equal(
-    (await app.inject({ method: "GET", url: "/v1/audit/allocations/1", headers })).statusCode,
+    (
+      await app.inject({
+        method: "GET",
+        url: "/v1/audit/allocations/1",
+        headers,
+      })
+    ).statusCode,
     401,
   );
   assert.equal(
-    (await app.inject({
-      method: "POST",
-      url: "/v1/auth/sessions",
-      payload: { challengeId: challengeBody.challengeId, signature },
-    })).statusCode,
+    (
+      await app.inject({
+        method: "POST",
+        url: "/v1/auth/sessions",
+        payload: { challengeId: challengeBody.challengeId, signature },
+      })
+    ).statusCode,
     401,
   );
 });

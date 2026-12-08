@@ -15,9 +15,24 @@ function repository() {
   const repo = new OrganizationRepository();
   repo.addOrganization({ id: orgA, name: "A" });
   repo.addOrganization({ id: orgB, name: "B" });
-  repo.addMember({ id: adminId, organizationId: orgA, stellarAddress: "GA", displayName: "Admin" });
-  repo.addMember({ id: memberId, organizationId: orgA, stellarAddress: "GB", displayName: "Member" });
-  repo.addMember({ id: outsideId, organizationId: orgB, stellarAddress: "GC", displayName: "Foreign" });
+  repo.addMember({
+    id: adminId,
+    organizationId: orgA,
+    stellarAddress: "GA",
+    displayName: "Admin",
+  });
+  repo.addMember({
+    id: memberId,
+    organizationId: orgA,
+    stellarAddress: "GB",
+    displayName: "Member",
+  });
+  repo.addMember({
+    id: outsideId,
+    organizationId: orgB,
+    stellarAddress: "GC",
+    displayName: "Foreign",
+  });
   repo.grantRole(adminId, "organization_admin");
   return repo;
 }
@@ -26,11 +41,13 @@ test("admin role grants are tenant-safe and produce audit records", async () => 
   const repo = repository();
   const service = new OrganizationAdministrationService(repo);
   const principal = { memberId: adminId, organizationId: orgA };
-  await assert.rejects(service.grantRole(principal, outsideId, "viewer"), { code: "MEMBER_NOT_FOUND" });
+  await assert.rejects(service.grantRole(principal, outsideId, "viewer"), {
+    code: "MEMBER_NOT_FOUND",
+  });
   await service.grantRole(principal, memberId, "viewer");
   assert.equal(await repo.hasRole(memberId, "viewer", orgA), true);
   assert.equal(await repo.hasRole(memberId, "viewer", orgB), false);
-  assert.equal((await repo.getMember(memberId, orgB)), undefined);
+  assert.equal(await repo.getMember(memberId, orgB), undefined);
   const events = repo.getAdministrationEvents();
   assert.equal(events.length, 1);
   assert.equal(events[0]?.organizationId, orgA);
@@ -38,7 +55,11 @@ test("admin role grants are tenant-safe and produce audit records", async () => 
   assert.equal(events[0]?.targetMemberId, memberId);
   assert.equal(events[0]?.eventType, "role_granted");
   await assert.rejects(
-    service.grantRole({ memberId: outsideId, organizationId: orgA }, memberId, "auditor"),
+    service.grantRole(
+      { memberId: outsideId, organizationId: orgA },
+      memberId,
+      "auditor",
+    ),
     { code: "ORGANIZATION_ADMIN_REQUIRED" },
   );
 });
@@ -80,9 +101,15 @@ test("transaction status and idempotency records cannot leak across tenants", as
     confirmationState: "pending" as const,
   };
   await store.save(record);
-  assert.equal((await store.get(record.idempotencyKey, orgA))?.transactionHash, record.transactionHash);
+  assert.equal(
+    (await store.get(record.idempotencyKey, orgA))?.transactionHash,
+    record.transactionHash,
+  );
   assert.equal(await store.get(record.idempotencyKey, orgB), undefined);
   assert.equal(await store.getByHash(record.transactionHash, orgB), undefined);
   await store.updateConfirmation(record.transactionHash, "success", orgB);
-  assert.equal((await store.getByHash(record.transactionHash, orgA))?.confirmationState, "pending");
+  assert.equal(
+    (await store.getByHash(record.transactionHash, orgA))?.confirmationState,
+    "pending",
+  );
 });

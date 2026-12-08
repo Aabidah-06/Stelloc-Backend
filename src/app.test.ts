@@ -19,7 +19,13 @@ const authorizedHeaders = {
 
 const config: AppConfig = {
   NODE_ENV: "test",
-  STELLOC_ACCESS_TOKENS: JSON.stringify([{ token: "default-test-token", organizationId: testOrganizationId, memberId: testMemberId }]),
+  STELLOC_ACCESS_TOKENS: JSON.stringify([
+    {
+      token: "default-test-token",
+      organizationId: testOrganizationId,
+      memberId: testMemberId,
+    },
+  ]),
   HOST: "127.0.0.1",
   PORT: 3000,
   LOG_LEVEL: "fatal",
@@ -103,8 +109,16 @@ test("rejects untrusted browser origins and rate limits protected API calls", as
     "GET, POST, OPTIONS",
   );
 
-  const first = await app.inject({ method: "POST", url: "/v1/audit/index", headers: authorizedHeaders });
-  const second = await app.inject({ method: "POST", url: "/v1/audit/index", headers: authorizedHeaders });
+  const first = await app.inject({
+    method: "POST",
+    url: "/v1/audit/index",
+    headers: authorizedHeaders,
+  });
+  const second = await app.inject({
+    method: "POST",
+    url: "/v1/audit/index",
+    headers: authorizedHeaders,
+  });
   assert.equal(first.statusCode, 503);
   assert.equal(second.statusCode, 429);
 });
@@ -308,7 +322,10 @@ test("the signed-XDR relay rejects secret key fields", async (t) => {
   const response = await app.inject({
     method: "POST",
     url: "/v1/vault/transactions/submit",
-    headers: { ...authorizedHeaders, "idempotency-key": "a9d8061a-3704-4a5b-9eb5-f84dbe6eb664" },
+    headers: {
+      ...authorizedHeaders,
+      "idempotency-key": "a9d8061a-3704-4a5b-9eb5-f84dbe6eb664",
+    },
     payload: {
       signedTransactionXdr: "not-a-secret-key",
       secretKey: "SENSITIVE_KEY_MUST_NEVER_BE_ACCEPTED",
@@ -346,7 +363,8 @@ test("the API exposes allocation and payment audit histories", async (t) => {
   const app = buildApp(config, {
     vaultAuditStore: store,
     organizationStore: organizations,
-    vaultTenantAccess: async (organizationId) => organizationId === testOrganizationId,
+    vaultTenantAccess: async (organizationId) =>
+      organizationId === testOrganizationId,
   });
   t.after(() => app.close());
 
