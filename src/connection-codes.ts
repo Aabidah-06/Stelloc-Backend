@@ -69,11 +69,7 @@ export class InMemoryConnectionCodeStore implements ConnectionCodeStore {
   }
   async revoke(id: string, organizationId: string, actorMemberId: string) {
     const record = this.records.get(id);
-    if (
-      !record ||
-      record.organizationId !== organizationId ||
-      record.revokedAt
-    )
+    if (!record || record.organizationId !== organizationId || record.revokedAt)
       return false;
     record.revokedAt = new Date();
     this.events.push({ id, type: "revoked", actor: actorMemberId });
