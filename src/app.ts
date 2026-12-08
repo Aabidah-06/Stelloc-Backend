@@ -5,6 +5,7 @@ import Fastify, {
   type FastifyRequest,
 } from "fastify";
 import { z } from "zod";
+import { registerReliabilityRoutes, type ReliabilityServices } from "./reliability-routes.js";
 import {
   AccessControl,
   AccessControlError,
@@ -139,7 +140,7 @@ const vaultTransactionSchema = z.discriminatedUnion("action", [
     .strict(),
 ]);
 
-export interface AppDependencies {
+export interface AppDependencies extends ReliabilityServices {
   approvalAuthorization?: ApprovalAuthorizationService;
   vaultTransactions?: VaultTransactionService;
   walletTransactionSubmission?: WalletTransactionSubmissionService;
@@ -183,6 +184,7 @@ export function buildApp(
           "req.body.code",
           "req.body.secretKey",
           "req.body.privateKey",
+          "req.body.destination",
         ],
         remove: true,
       },
@@ -971,10 +973,11 @@ export function buildApp(
         request,
         "prepare-" + parsed.data.action,
         parsed.data,
-        async () =>
-          dependencies.vaultTransactions!.prepare(
-            parsed.data as VaultTransactionRequest,
-          ),
+        async () => {
+          const prepared = await dependencies.vaultTransactions!.prepare(parsed.data as VaultTransactionRequest, principal.organizationId);
+          await dependencies.immutableAudit?.append({ organizationId: principal.organizationId, actorMemberId: principal.memberId, eventType: "transaction_prepared", data: { action: parsed.data.action, requestId: request.id } });
+          return prepared;
+        },
       );
     } catch (error) {
       if (error instanceof VaultTransactionError) {
@@ -1049,6 +1052,7 @@ export function buildApp(
               principal.organizationId,
               member.stellarAddress,
             );
+          await dependencies.immutableAudit?.append({ organizationId: principal.organizationId, actorMemberId: principal.memberId, eventType: "transaction_submitted", data: { transactionHash: submitted.transactionHash, submissionStatus: submitted.submissionStatus } });
           return { ...submitted, idempotencyKey: idempotencyKey.data };
         },
       );
@@ -1380,6 +1384,12 @@ export function buildApp(
         principals.get(request)!.organizationId,
       ),
     };
+  });
+
+  registerReliabilityRoutes(app, config, dependencies, {
+    principal: (request) => principals.get(request),
+    requireRoles,
+    requireVault,
   });
 
   app.setNotFoundHandler((request, reply) =>

@@ -301,3 +301,20 @@ verifies possession of a one-use code for an existing member but does not
 automatically create a login session. Production callers still need managed
 organisation-scoped bearer credentials, and Mainnet remains disabled until
 independent release approval.
+
+## Reliability, notifications and immutable evidence
+
+The backend implements bounded, circuit-broken Stellar RPC reads with network-validated
+fallbacks; signed submissions are never blindly retransmitted after ambiguous RPC
+failures. The Soroban indexer checkpoints events and cursors together and supports
+bounded backfill with lag metrics. Durable transaction lifecycle states can be
+recovered by hash after a browser restart.
+
+Notification delivery is opt-in and role-aware, with internal inbox, email/SMS
+adapter webhooks, retry limits and operational metrics. Application audit events are
+append-only and tenant-scoped, with SHA-256 chaining and HMAC-signed export manifests.
+Review the full [reliability and audit operations guide](docs/rpc-indexer-lifecycle-notifications-audit.md)
+before deploying.
+
+These features do **not** override Soroban contract enforcement, and a signed
+application audit manifest is not a substitute for on-chain confirmation.

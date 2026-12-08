@@ -33,6 +33,7 @@ export class OperationalMonitor {
   private readonly lastAlertAt = new Map<string, number>();
   private readonly alertCooldownMs: number;
   private readonly now: () => Date;
+  private readonly indexerGauges = new Map<string, number>();
   private readonly alertSink?: AlertSink;
 
   public constructor(options: OperationalMonitorOptions = {}) {
@@ -44,6 +45,16 @@ export class OperationalMonitor {
   public recordAbuse(category: string, outcome: string) {
     // Only bounded, server-defined labels; never put tokens, IP addresses or codes in metrics.
     this.increment("abuse|" + category + "|" + outcome);
+  }
+
+  public recordIndexerProgress(indexed: number, pages: number, lagLedgers?: number) {
+    this.incrementBy("indexer|events", indexed);
+    this.incrementBy("indexer|pages", pages);
+    if (lagLedgers !== undefined) this.indexerGauges.set("lag_ledgers", lagLedgers);
+  }
+
+  public recordNotificationDelivery(channel: string, outcome: "delivered" | "failed" | "retried") {
+    this.increment("notification|" + channel + "|" + outcome);
   }
 
   public recordHttpResponse(method: string, route: string, statusCode: number) {
@@ -131,7 +142,28 @@ export class OperationalMonitor {
         `stelloc_abuse_events_total${metricLabels({ category: category!, outcome: outcome! })} ${value}`,
       );
     }
+    lines.push("# HELP stelloc_indexer_events_total Indexed Stellar events.");
+    lines.push("# TYPE stelloc_indexer_events_total counter");
+    lines.push("stelloc_indexer_events_total " + (this.counters.get("indexer|events") ?? 0));
+    lines.push("# HELP stelloc_indexer_pages_total Indexed event pages.");
+    lines.push("# TYPE stelloc_indexer_pages_total counter");
+    lines.push("stelloc_indexer_pages_total " + (this.counters.get("indexer|pages") ?? 0));
+    lines.push("# HELP stelloc_indexer_lag_ledgers Current index lag in Stellar ledgers.");
+    lines.push("# TYPE stelloc_indexer_lag_ledgers gauge");
+    lines.push("stelloc_indexer_lag_ledgers " + (this.indexerGauges.get("lag_ledgers") ?? 0));
+    lines.push("# HELP stelloc_notification_delivery_total Notification delivery outcomes.");
+    lines.push("# TYPE stelloc_notification_delivery_total counter");
+    for (const [key, value] of [...this.counters.entries()].sort()) {
+      const [kind, channel, outcome] = key.split("|");
+      if (kind === "notification") lines.push(
+        "stelloc_notification_delivery_total" + metricLabels({ channel: channel!, outcome: outcome! }) + " " + value,
+      );
+    }
     return `${lines.join("\n")}\n`;
+  }
+
+  private incrementBy(key: string, amount: number) {
+    this.counters.set(key, (this.counters.get(key) ?? 0) + amount);
   }
 
   private increment(key: string) {
