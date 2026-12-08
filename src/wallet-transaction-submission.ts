@@ -2,6 +2,8 @@ import { TransactionBuilder, rpc } from "@stellar/stellar-sdk";
 import type { Pool } from "pg";
 
 import type { AppConfig } from "./config.js";
+import { ResilientRpc } from "./resilient-rpc.js";
+import type { TransactionLifecycleService, TransactionStage } from "./transaction-lifecycle.js";
 
 export type ConfirmationState = "pending" | "success" | "failed";
 
@@ -10,6 +12,8 @@ export interface SubmittedWalletTransaction {
   transactionHash: string;
   submissionStatus: string;
   confirmationState: ConfirmationState;
+  lifecycleStage?: TransactionStage;
+  receiptUrl?: string;
 }
 
 export interface WalletTransactionSubmissionStore {
@@ -18,6 +22,7 @@ export interface WalletTransactionSubmissionStore {
     transactionHash: string,
   ): Promise<SubmittedWalletTransaction | undefined>;
   save(record: SubmittedWalletTransaction): Promise<void>;
+  reserve(record: SubmittedWalletTransaction): Promise<boolean>;
   updateConfirmation(
     transactionHash: string,
     confirmationState: ConfirmationState,
@@ -38,7 +43,13 @@ export class InMemoryWalletTransactionSubmissionStore implements WalletTransacti
   }
 
   public async save(record: SubmittedWalletTransaction) {
-    this.records.set(record.idempotencyKey, record);
+    this.records.set(record.idempotencyKey, { ...record });
+  }
+  public async reserve(record: SubmittedWalletTransaction): Promise<boolean> {
+    if (this.records.has(record.idempotencyKey) ||
+        [...this.records.values()].some(item => item.transactionHash === record.transactionHash)) return false;
+    this.records.set(record.idempotencyKey, { ...record });
+    return true;
   }
 
   public async updateConfirmation(
@@ -78,14 +89,22 @@ export class PostgresWalletTransactionSubmissionStore implements WalletTransacti
       `INSERT INTO wallet_transaction_submissions
         (idempotency_key, transaction_hash, submission_status, confirmation_state)
        VALUES ($1, $2, $3, $4)
-       ON CONFLICT (idempotency_key) DO NOTHING`,
-      [
-        record.idempotencyKey,
-        record.transactionHash,
-        record.submissionStatus,
-        record.confirmationState,
-      ],
+       ON CONFLICT (idempotency_key)
+       DO UPDATE SET submission_status = EXCLUDED.submission_status,
+                     confirmation_state = EXCLUDED.confirmation_state
+       WHERE wallet_transaction_submissions.transaction_hash = EXCLUDED.transaction_hash`,
+      [record.idempotencyKey, record.transactionHash, record.submissionStatus, record.confirmationState],
     );
+  }
+  public async reserve(record: SubmittedWalletTransaction): Promise<boolean> {
+    const result = await this.pool.query(
+      `INSERT INTO wallet_transaction_submissions
+         (idempotency_key, transaction_hash, submission_status, confirmation_state)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT DO NOTHING RETURNING idempotency_key`,
+      [record.idempotencyKey, record.transactionHash, record.submissionStatus, record.confirmationState],
+    );
+    return (result.rowCount ?? 0) === 1;
   }
 
   public async updateConfirmation(
@@ -122,14 +141,18 @@ export class WalletTransactionSubmissionService {
   public constructor(
     private readonly config: AppConfig,
     private readonly store: WalletTransactionSubmissionStore,
-    private readonly soroban: SorobanSubmissionClient = new rpc.Server(
+    private readonly soroban: SorobanSubmissionClient = new ResilientRpc(
       config.STELLAR_RPC_URL,
+      (config.STELLAR_RPC_FALLBACK_URLS ?? "").split(",").map(value => value.trim()).filter(Boolean),
+      { timeoutMs: config.STELLAR_RPC_TIMEOUT_MS, expectedNetworkPassphrase: config.STELLAR_NETWORK_PASSPHRASE },
     ),
+    private readonly lifecycle?: TransactionLifecycleService,
   ) {}
 
   public async submit(
     signedTransactionXdr: string,
     idempotencyKey: string,
+    organizationId?: string,
   ): Promise<SubmittedWalletTransaction> {
     let transaction: ReturnType<typeof TransactionBuilder.fromXDR>;
     try {
@@ -166,28 +189,51 @@ export class WalletTransactionSubmissionService {
       return existing;
     }
 
-    let submitted: Awaited<
-      ReturnType<SorobanSubmissionClient["sendTransaction"]>
-    >;
+    // Persist a unique reservation BEFORE any network write. Even if the RPC
+    // request times out ambiguously, a retry never broadcasts it again.
+    const bounds = "timeBounds" in transaction
+      ? transaction.timeBounds as { maxTime?: string } | undefined : undefined;
+    const maxTime = Number(bounds?.maxTime);
+    const expiresAt = Number.isFinite(maxTime) && maxTime > 0
+      ? new Date(maxTime * 1000).toISOString() : undefined;
+    await this.lifecycle?.recordSigned(transactionHash, expiresAt, organizationId);
+    const reserved: SubmittedWalletTransaction = {
+      idempotencyKey, transactionHash, submissionStatus: "UNKNOWN_RPC_RESULT",
+      confirmationState: "pending", lifecycleStage: "signed",
+    };
+    const created = await this.store.reserve(reserved);
+    if (!created) {
+      const sameKey = await this.store.get(idempotencyKey);
+      if (sameKey?.transactionHash && sameKey.transactionHash !== transactionHash)
+        throw new WalletTransactionSubmissionError(
+          "IDEMPOTENCY_KEY_REUSED", "The idempotency key belongs to another transaction", 409);
+      const alreadyRecorded = sameKey ?? await this.store.getByHash(transactionHash);
+      if (alreadyRecorded) return alreadyRecorded;
+      throw new WalletTransactionSubmissionError(
+        "TRANSACTION_RESERVATION_FAILED", "Submission is reserved by another request; check its status", 409);
+    }
+
+    let submitted: Awaited<ReturnType<SorobanSubmissionClient["sendTransaction"]>>;
     try {
       submitted = await this.soroban.sendTransaction(transaction);
     } catch {
-      throw new WalletTransactionSubmissionError(
-        "STELLAR_RPC_UNAVAILABLE",
-        "Stellar RPC could not accept the signed transaction",
-        502,
-      );
+      // Submission outcome is unknown: do not automatically replay the envelope.
+      await this.lifecycle?.advance(transactionHash, "submitted");
+      return { ...reserved, lifecycleStage: "submitted" };
     }
 
+    await this.lifecycle?.advance(transactionHash, "submitted");
     const confirmationState = await this.confirmationState(transactionHash);
+    const stage = confirmationState === "success" ? "confirmed"
+      : confirmationState === "failed" ? "failed" : "pending";
+    await this.lifecycle?.advance(transactionHash, stage);
     const record: SubmittedWalletTransaction = {
       idempotencyKey,
-      // Derive the returned hash from the exact envelope the wallet signed.
-      // RPC returns the same hash, but retaining this local derivation also
-      // makes retries independent of a transient RPC response.
       transactionHash,
       submissionStatus: submitted.status,
       confirmationState,
+      lifecycleStage: stage,
+      receiptUrl: confirmationState !== "pending" ? this.lifecycle?.receiptUrl(transactionHash) : undefined,
     };
     await this.store.save(record);
     return record;
@@ -209,7 +255,15 @@ export class WalletTransactionSubmissionService {
       await this.store.updateConfirmation(transactionHash, confirmationState);
       record.confirmationState = confirmationState;
     }
-    return record;
+    let stage: TransactionStage = confirmationState === "success" ? "confirmed"
+      : confirmationState === "failed" ? "failed" : "pending";
+    const previous = await this.lifecycle?.get(transactionHash);
+    if (stage === "pending" && previous?.expiresAt &&
+        Date.parse(previous.expiresAt) < Date.now()) stage = "expired";
+    await this.lifecycle?.advance(transactionHash, stage);
+    return { ...record, lifecycleStage: stage,
+      receiptUrl: stage === "confirmed" || stage === "failed"
+        ? this.lifecycle?.receiptUrl(transactionHash) : undefined };
   }
 
   private async confirmationState(hash: string): Promise<ConfirmationState> {

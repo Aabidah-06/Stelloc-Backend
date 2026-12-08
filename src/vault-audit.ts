@@ -1,4 +1,7 @@
-import { rpc, scValToNative } from "@stellar/stellar-sdk";
+import { scValToNative } from "@stellar/stellar-sdk";
+import { ResilientRpc } from "./resilient-rpc.js";
+import type { OperationalMonitor } from "./operations.js";
+import type { NotificationService, NotificationEvent } from "./notifications.js";
 import type { Pool } from "pg";
 
 import type { AppConfig } from "./config.js";
@@ -21,6 +24,7 @@ export interface VaultAuditRecord {
   allocationId?: string;
   paymentId?: string;
   payload: unknown;
+  schemaVersion?: number;
 }
 
 export interface VaultAuditStore {
@@ -53,7 +57,12 @@ export class InMemoryVaultAuditStore implements VaultAuditStore {
     cursor: string,
     records: VaultAuditRecord[],
   ): Promise<void> {
-    for (const record of records) this.records.set(record.eventId, record);
+    for (const record of records) {
+      const existing = this.records.get(record.eventId);
+      if (existing && JSON.stringify(existing) !== JSON.stringify(record))
+        throw new Error("RPC returned conflicting data for an existing event ID");
+      this.records.set(record.eventId, record);
+    }
     this.cursors.set(contractId, cursor);
   }
 
@@ -106,8 +115,8 @@ export class PostgresVaultAuditStore implements VaultAuditStore {
         await client.query(
           `INSERT INTO vault_audit_events (
             event_id, vault_contract_id, transaction_hash, ledger_sequence,
-            event_type, allocation_id, payment_id, payload, ledger_closed_at
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9)
+            event_type, allocation_id, payment_id, payload, ledger_closed_at, schema_version
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10)
           ON CONFLICT (event_id) DO NOTHING`,
           [
             record.eventId,
@@ -119,15 +128,20 @@ export class PostgresVaultAuditStore implements VaultAuditStore {
             record.paymentId ?? null,
             JSON.stringify(record.payload),
             record.ledgerClosedAt,
+            record.schemaVersion ?? 1,
           ],
         );
       }
+      const lastIndexedLedger = records.reduce<number | null>(
+        (max, item) => max === null ? item.ledger : Math.max(max, item.ledger), null);
       await client.query(
-        `INSERT INTO vault_event_cursors (vault_contract_id, rpc_cursor)
-         VALUES ($1, $2)
+        `INSERT INTO vault_event_cursors (vault_contract_id, rpc_cursor, last_indexed_ledger)
+         VALUES ($1, $2, $3)
          ON CONFLICT (vault_contract_id)
-         DO UPDATE SET rpc_cursor = EXCLUDED.rpc_cursor, updated_at = NOW()`,
-        [contractId, cursor],
+         DO UPDATE SET rpc_cursor = EXCLUDED.rpc_cursor,
+           last_indexed_ledger = GREATEST(vault_event_cursors.last_indexed_ledger, EXCLUDED.last_indexed_ledger),
+           updated_at = NOW()`,
+        [contractId, cursor, lastIndexedLedger],
       );
       await client.query("COMMIT");
     } catch (error) {
@@ -155,7 +169,7 @@ export class PostgresVaultAuditStore implements VaultAuditStore {
       `SELECT event_id AS "eventId", vault_contract_id AS "vaultContractId",
         transaction_hash AS "transactionHash", ledger_sequence::text AS ledger,
         ledger_closed_at AS "ledgerClosedAt", event_type AS "eventType",
-        allocation_id::text AS "allocationId", payment_id::text AS "paymentId", payload
+        allocation_id::text AS "allocationId", payment_id::text AS "paymentId", payload, schema_version AS "schemaVersion"
        FROM vault_audit_events
        WHERE vault_contract_id = $1 AND ${idColumn} = $2
        ORDER BY ledger_sequence, event_id`,
@@ -183,13 +197,21 @@ export interface VaultEventSource {
     cursor: string;
     events: IndexedRpcEvent[];
   }>;
+  getLatestLedger?(): Promise<number>;
 }
 
 class StellarVaultEventSource implements VaultEventSource {
-  private readonly server: rpc.Server;
+  private readonly server: ResilientRpc;
 
-  public constructor(private readonly config: AppConfig) {
-    this.server = new rpc.Server(config.STELLAR_RPC_URL);
+  public constructor(private readonly config: AppConfig, monitor?: OperationalMonitor) {
+    this.server = new ResilientRpc(
+      config.STELLAR_RPC_URL,
+      (config.STELLAR_RPC_FALLBACK_URLS ?? "").split(",").map(value => value.trim()).filter(Boolean),
+      { monitor, timeoutMs: config.STELLAR_RPC_TIMEOUT_MS, expectedNetworkPassphrase: config.STELLAR_NETWORK_PASSPHRASE },
+    );
+  }
+  public async getLatestLedger(): Promise<number> {
+    return (await this.server.getLatestLedger()).sequence;
   }
 
   public async getEvents(request: { cursor?: string; startLedger?: number }) {
@@ -232,39 +254,71 @@ class StellarVaultEventSource implements VaultEventSource {
 
 export class VaultAuditIndexer {
   private readonly source: VaultEventSource;
+  private inProgress = false;
+  private readonly monitor?: OperationalMonitor;
 
   public constructor(
     private readonly config: AppConfig,
     private readonly store: VaultAuditStore,
     source?: VaultEventSource,
+    monitor?: OperationalMonitor,
+    private readonly notifications?: NotificationService,
+    private readonly organizationId?: string,
   ) {
-    this.source = source ?? new StellarVaultEventSource(config);
+    this.monitor = monitor;
+    this.source = source ?? new StellarVaultEventSource(config, monitor);
   }
 
   public async sync(): Promise<{ indexed: number; cursor: string }> {
-    const cursor = await this.store.getCursor(
-      this.config.STELLOC_VAULT_CONTRACT_ID,
-    );
-    const page = await this.source.getEvents(
-      cursor
-        ? { cursor }
-        : { startLedger: this.config.STELLOC_EVENT_START_LEDGER },
-    );
-    const records = page.events
-      .filter(
-        (event) => event.contractId === this.config.STELLOC_VAULT_CONTRACT_ID,
-      )
-      .map((event) =>
-        toAuditRecord(event, this.config.STELLOC_VAULT_CONTRACT_ID),
-      )
-      .filter((record): record is VaultAuditRecord => record !== undefined);
+    const result = await this.syncAll(1);
+    return { indexed: result.indexed, cursor: result.cursor };
+  }
 
-    await this.store.savePage(
-      this.config.STELLOC_VAULT_CONTRACT_ID,
-      page.cursor,
-      records,
-    );
-    return { indexed: records.length, cursor: page.cursor };
+  public async syncAll(maxPages = 20): Promise<{ indexed: number; cursor: string; pages: number; lagLedgers?: number }> {
+    if (this.inProgress) throw new Error("Indexer already running; concurrent cursor advancement is unsafe");
+    if (!Number.isInteger(maxPages) || maxPages < 1 || maxPages > 100) throw new Error("maxPages must be 1..100");
+    this.inProgress = true;
+    let indexed = 0, pages = 0;
+    let cursor = await this.store.getCursor(this.config.STELLOC_VAULT_CONTRACT_ID) ?? "";
+    let lastLedger: number | undefined;
+    try {
+      for (let pageNumber = 0; pageNumber < maxPages; pageNumber++) {
+        const page = await this.source.getEvents(cursor
+          ? { cursor }
+          : { startLedger: this.config.STELLOC_EVENT_START_LEDGER });
+        if (!page || typeof page.cursor !== "string" || !Array.isArray(page.events))
+          throw new Error("Invalid event-index response");
+        if (page.cursor === cursor && pages > 0) break;
+        const records = page.events
+          .filter(event => event.contractId === this.config.STELLOC_VAULT_CONTRACT_ID)
+          .map(event => toAuditRecord(event, this.config.STELLOC_VAULT_CONTRACT_ID))
+          .filter((record): record is VaultAuditRecord => record !== undefined);
+        // Queue notifications BEFORE the cursor checkpoint. Event IDs deduplicate
+        // retries after a crash, preventing missed deliveries on replay.
+        if (this.notifications && this.organizationId)
+          for (const record of records) {
+            const eventType: NotificationEvent | undefined = record.eventType === "PaymentRequested"
+              ? "approval_requested" : record.eventType === "PaymentExecuted" ? "settlement_confirmed" : undefined;
+            if (eventType) await this.notifications.enqueueForEvent(this.organizationId, record.eventId, eventType);
+          }
+        // The cursor is committed only after every event in the page is durable.
+        await this.store.savePage(this.config.STELLOC_VAULT_CONTRACT_ID, page.cursor, records);
+        indexed += records.length;
+        pages += 1;
+        cursor = page.cursor;
+        for (const record of records) lastLedger = Math.max(lastLedger ?? 0, record.ledger);
+        if (page.events.length < 100 || !page.cursor) break;
+      }
+      const latest = this.source.getLatestLedger ? await this.source.getLatestLedger().catch(() => undefined) : undefined;
+      const lagLedgers = latest !== undefined && lastLedger !== undefined ? Math.max(0, latest - lastLedger) : undefined;
+      this.monitor?.recordIndexerProgress(indexed, pages, lagLedgers);
+      return { indexed, cursor, pages, ...(lagLedgers === undefined ? {} : { lagLedgers }) };
+    } catch (error) {
+      await this.monitor?.recordDependencyFailure("stellar_rpc", "event_index", error);
+      throw error;
+    } finally {
+      this.inProgress = false;
+    }
   }
 }
 
@@ -294,6 +348,7 @@ function toAuditRecord(
     allocationId,
     paymentId,
     payload: jsonSafe(event.value),
+    schemaVersion: 1,
   };
 }
 

@@ -5,9 +5,12 @@ import Fastify, {
   type FastifyRequest,
 } from "fastify";
 import { z } from "zod";
+import { notificationChannels, notificationEvents, type NotificationService } from "./notifications.js";
+import { type ImmutableAuditService } from "./immutable-audit.js";
+import { type TransactionLifecycleService } from "./transaction-lifecycle.js";
 import { AccessControl, AccessControlError } from "./access-control.js";
 import { OrganizationAdministrationService } from "./organization-administration.js";
-import { OrganizationError, memberRoles } from "./organizations.js";
+import { OrganizationError, memberRoles, type OrganizationStore } from "./organizations.js";
 
 import {
   ApprovalAuthorizationService,
@@ -44,6 +47,15 @@ const signedTransactionSchema = z
   .strict();
 const idempotencyKeySchema = z.string().uuid();
 const transactionHashSchema = z.string().regex(/^[a-f0-9]{64}$/i);
+const notificationPreferenceSchema = z.object({
+  channel: z.enum(notificationChannels),
+  enabled: z.boolean(),
+  destination: z.string().max(250).optional(),
+}).strict();
+const notificationEventSchema = z.object({
+  eventId: z.string().min(1).max(160),
+  type: z.enum(notificationEvents),
+}).strict();
 const memberSchema = z
   .object({
     id: z.string().uuid(),
@@ -120,6 +132,10 @@ export interface AppDependencies {
   organizationAdministration?: OrganizationAdministrationService;
   readiness?: () => Promise<void>;
   operationalMonitor?: OperationalMonitor;
+  transactionLifecycle?: TransactionLifecycleService;
+  notifications?: NotificationService;
+  immutableAudit?: ImmutableAuditService;
+  organizations?: OrganizationStore;
 }
 
 export function buildApp(
@@ -140,6 +156,7 @@ export function buildApp(
           "req.body.secret",
           "req.body.secretKey",
           "req.body.privateKey",
+          "req.body.destination",
         ],
         remove: true,
       },
@@ -236,6 +253,24 @@ export function buildApp(
         throw error;
       }
     });
+
+  const scopedPrincipal = (request: FastifyRequest, reply: FastifyReply) => {
+    if (!accessControl) {
+      reply.status(503).send({ error: {
+        code: "AUTHENTICATION_UNAVAILABLE", message: "Tenant authentication is not configured", requestId: request.id,
+      } });
+      return undefined;
+    }
+    try {
+      return accessControl.authenticate(request.headers.authorization,
+        request.headers["x-stelloc-organization-id"] as string | undefined);
+    } catch (error) {
+      if (!(error instanceof AccessControlError)) throw error;
+      reply.status(error.code === "TENANT_SCOPE_FORBIDDEN" ? 403 : 401)
+        .send({ error: { code: error.code, message: error.message, requestId: request.id } });
+      return undefined;
+    }
+  };
 
   app.get("/health", async () => ({
     status: "ok",
@@ -461,9 +496,18 @@ export function buildApp(
     }
 
     try {
-      return await dependencies.vaultTransactions.prepare(
+      const actor = accessControl ? scopedPrincipal(request, reply) : undefined;
+      if (accessControl && !actor) return;
+      const prepared = await dependencies.vaultTransactions.prepare(
         parsed.data as VaultTransactionRequest,
+        actor?.organizationId,
       );
+      if (actor && dependencies.immutableAudit)
+        await dependencies.immutableAudit.append({
+          organizationId: actor.organizationId, actorMemberId: actor.memberId,
+          eventType: "transaction_prepared", data: { action: parsed.data.action, requestId: request.id },
+        });
+      return prepared;
     } catch (error) {
       if (error instanceof VaultTransactionError) {
         return reply.status(error.statusCode).send({
@@ -503,10 +547,21 @@ export function buildApp(
       });
     }
     try {
-      return await dependencies.walletTransactionSubmission.submit(
+      const actor = accessControl ? scopedPrincipal(request, reply) : undefined;
+      if (accessControl && !actor) return;
+      const submitted = await dependencies.walletTransactionSubmission.submit(
         parsed.data.signedTransactionXdr,
         idempotencyKey.data,
+        actor?.organizationId,
       );
+      if (actor && dependencies.immutableAudit)
+        await dependencies.immutableAudit.append({
+          organizationId: actor.organizationId, actorMemberId: actor.memberId,
+          eventType: "transaction_submitted", data: {
+            transactionHash: submitted.transactionHash, submissionStatus: submitted.submissionStatus,
+          },
+        });
+      return submitted;
     } catch (error) {
       if (error instanceof WalletTransactionSubmissionError) {
         return reply.status(error.statusCode).send({
@@ -546,6 +601,15 @@ export function buildApp(
         });
       }
       try {
+        if (accessControl && dependencies.transactionLifecycle) {
+          const actor = scopedPrincipal(request, reply);
+          if (!actor) return;
+          const tracked = await dependencies.transactionLifecycle.get(parsed.data.transactionHash);
+          if (!tracked || tracked.organizationId !== actor.organizationId)
+            return reply.status(404).send({ error: {
+              code: "TRANSACTION_NOT_FOUND", message: "Transaction not found", requestId: request.id,
+            } });
+        }
         return await dependencies.walletTransactionSubmission.status(
           parsed.data.transactionHash,
         );
@@ -650,6 +714,87 @@ export function buildApp(
         paymentId.data.paymentId,
       ),
     };
+  });
+
+  app.get("/v1/vault/lifecycle/:transactionHash", async (request, reply) => {
+    const actor = scopedPrincipal(request, reply);
+    if (!actor) return;
+    const parsed = z.object({ transactionHash: transactionHashSchema }).safeParse(request.params);
+    if (!parsed.success)
+      return reply.status(400).send({ error: { code: "INVALID_REQUEST", message: "Invalid transaction hash", requestId: request.id } });
+    if (!dependencies.transactionLifecycle)
+      return reply.status(503).send({ error: { code: "LIFECYCLE_UNAVAILABLE", message: "Lifecycle storage is not configured", requestId: request.id } });
+    const record = await dependencies.transactionLifecycle.get(parsed.data.transactionHash);
+    if (!record || record.organizationId !== actor.organizationId)
+      return reply.status(404).send({ error: { code: "TRANSACTION_NOT_FOUND", message: "Transaction not found", requestId: request.id } });
+    return { transaction: record };
+  });
+
+  app.post("/v1/notifications/preferences", async (request, reply) => {
+    const actor = scopedPrincipal(request, reply);
+    if (!actor) return;
+    const parsed = notificationPreferenceSchema.safeParse(request.body);
+    if (!parsed.success)
+      return reply.status(400).send({ error: { code: "INVALID_REQUEST", message: "Invalid notification preference", requestId: request.id } });
+    if (!dependencies.notifications)
+      return reply.status(503).send({ error: { code: "NOTIFICATIONS_UNAVAILABLE", message: "Notifications unavailable", requestId: request.id } });
+    const { channel, destination, enabled } = parsed.data;
+    if (enabled && channel === "email" && (!destination || !z.string().email().safeParse(destination).success))
+      return reply.status(400).send({ error: { code: "INVALID_DESTINATION", message: "Valid email required", requestId: request.id } });
+    if (enabled && channel === "sms" && (!destination || !/^\\+[1-9]\\d{7,14}$/.test(destination)))
+      return reply.status(400).send({ error: { code: "INVALID_DESTINATION", message: "E.164 phone required", requestId: request.id } });
+    await dependencies.notifications.subscribe({ organizationId: actor.organizationId,
+      memberId: actor.memberId, channel, enabled, destination: enabled && channel !== "in_app" ? destination : undefined });
+    return { saved: true };
+  });
+  app.get("/v1/notifications/inbox", async (request, reply) => {
+    const actor = scopedPrincipal(request, reply);
+    if (!actor) return;
+    if (!dependencies.notifications)
+      return reply.status(503).send({ error: { code: "NOTIFICATIONS_UNAVAILABLE", message: "Notifications unavailable", requestId: request.id } });
+    return { notifications: await dependencies.notifications.inbox(actor.organizationId, actor.memberId) };
+  });
+  // Administrators can record policy rejection/expiry notifications after validation.
+  app.post("/v1/notifications/events", async (request, reply) => {
+    const actor = scopedPrincipal(request, reply);
+    if (!actor) return;
+    if (!dependencies.notifications || !dependencies.organizations)
+      return reply.status(503).send({ error: { code: "NOTIFICATIONS_UNAVAILABLE", message: "Notifications unavailable", requestId: request.id } });
+    if (!(await dependencies.organizations.hasRole(actor.memberId, "organization_admin")))
+      return reply.status(403).send({ error: { code: "ADMIN_REQUIRED", message: "Administrator role required", requestId: request.id } });
+    const parsed = notificationEventSchema.safeParse(request.body);
+    if (!parsed.success)
+      return reply.status(400).send({ error: { code: "INVALID_REQUEST", message: "Invalid event", requestId: request.id } });
+    const result = await dependencies.notifications.enqueueForEvent(
+      actor.organizationId, parsed.data.eventId, parsed.data.type);
+    await dependencies.immutableAudit?.append({
+      organizationId: actor.organizationId, actorMemberId: actor.memberId,
+      eventType: "notification_event_recorded",
+      data: { notificationType: parsed.data.type, eventId: parsed.data.eventId },
+    });
+    return result;
+  });
+
+  app.get("/v1/audit/immutable/export", async (request, reply) => {
+    const actor = scopedPrincipal(request, reply);
+    if (!actor) return;
+    if (!dependencies.immutableAudit || !dependencies.organizations)
+      return reply.status(503).send({ error: { code: "AUDIT_EXPORT_UNAVAILABLE", message: "Audit export unavailable", requestId: request.id } });
+    const roles = await Promise.all(memberRoles.map(async role =>
+      await dependencies.organizations!.hasRole(actor.memberId, role) ? role : undefined));
+    const granted = roles.filter((role): role is (typeof memberRoles)[number] => role !== undefined);
+    if (!granted.length)
+      return reply.status(403).send({ error: { code: "AUDIT_ROLE_REQUIRED", message: "Audit access requires an organization role", requestId: request.id } });
+    try {
+      const exportData = await dependencies.immutableAudit.exportSigned(actor, granted);
+      return reply.header("Cache-Control", "no-store")
+        .header("Content-Disposition", 'attachment; filename="stelloc-immutable-audit.json"')
+        .send(exportData);
+    } catch (error) {
+      await operationalMonitor.recordDependencyFailure("database", "audit_export", error);
+      return reply.status(503).send({ error: { code: "AUDIT_INTEGRITY_UNAVAILABLE",
+        message: "Audit export could not be verified", requestId: request.id } });
+    }
   });
 
   app.setNotFoundHandler((request, reply) =>

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { ImmutableAuditService } from "./immutable-audit.js";
 import { type AuthenticatedPrincipal } from "./access-control.js";
 import {
   type ApprovalAuthority,
@@ -10,7 +11,10 @@ import {
 } from "./organizations.js";
 
 export class OrganizationAdministrationService {
-  public constructor(private readonly store: OrganizationAdministrationStore) {}
+  public constructor(
+    private readonly store: OrganizationAdministrationStore,
+    private readonly audit?: ImmutableAuditService,
+  ) {}
   public async addMember(
     principal: AuthenticatedPrincipal,
     input: Omit<Member, "organizationId">,
@@ -104,6 +108,13 @@ export class OrganizationAdministrationService {
       targetMemberId,
       targetAuthorityId,
       payload,
+    });
+    await this.audit?.append({
+      organizationId: principal.organizationId, actorMemberId: principal.memberId,
+      eventType, data: {
+        targetMemberId: targetMemberId ?? null,
+        targetAuthorityId: targetAuthorityId ?? null,
+      },
     });
   }
 }

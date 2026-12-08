@@ -23,6 +23,12 @@ const environmentSchema = z.object({
     .default("info"),
   STELLOC_NETWORK_MODE: z.enum(["testnet", "mainnet"]).default("testnet"),
   STELLAR_RPC_URL: z.string().url(),
+  STELLAR_RPC_FALLBACK_URLS: z.string().optional(),
+  STELLAR_RPC_TIMEOUT_MS: z.coerce.number().int().min(100).max(60000).optional(),
+  STELLOC_NOTIFICATION_EMAIL_WEBHOOK_URL: z.string().url().optional(),
+  STELLOC_NOTIFICATION_SMS_WEBHOOK_URL: z.string().url().optional(),
+  STELLOC_AUDIT_SIGNING_KEY: z.string().min(32).optional(),
+  STELLOC_VAULT_ORGANIZATION_ID: z.string().uuid().optional(),
   STELLAR_NETWORK_PASSPHRASE: z.string().min(1),
   STELLOC_VAULT_CONTRACT_ID: z
     .string()
@@ -85,6 +91,20 @@ export function readConfig(
           );
         throw error;
       }
+    if (parsed.data.STELLAR_RPC_FALLBACK_URLS) {
+      for (const candidate of parsed.data.STELLAR_RPC_FALLBACK_URLS.split(",")) {
+        try {
+          const url = new URL(candidate.trim());
+          if (url.protocol !== "https:") throw new Error("not HTTPS");
+          if (parsed.data.STELLOC_NETWORK_MODE === "mainnet" && url.href.toLowerCase().includes("testnet"))
+            throw new Error("Testnet fallback in mainnet");
+        } catch {
+          throw new ConfigurationError(["STELLAR_RPC_FALLBACK_URLS: endpoints must be HTTPS and match the configured network"]);
+        }
+      }
+    }
+    if (parsed.data.NODE_ENV === "production" && !parsed.data.STELLOC_AUDIT_SIGNING_KEY)
+      throw new ConfigurationError(["STELLOC_AUDIT_SIGNING_KEY: HMAC key is required for signed audit exports"]);
     if (parsed.data.NODE_ENV === "production" && !parsed.data.DATABASE_URL) {
       throw new ConfigurationError([
         "DATABASE_URL: is required in production for durable audit and authorization records",
