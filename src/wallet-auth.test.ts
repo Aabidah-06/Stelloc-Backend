@@ -21,7 +21,7 @@ test("signed wallet challenge creates an unpredictable session and revokes on lo
   await assert.rejects(authentication.challenge(otherOrg, memberId), { code: "INVALID_WALLET_IDENTITY" });
   const challenge = await authentication.challenge(org, memberId);
   assert.match(challenge.message, /Network: Test SDF Network/);
-  const signature = wallet.sign(Buffer.from(challenge.message)).toString("base64");
+  const signature = Buffer.from(wallet.sign(Buffer.from(challenge.message))).toString("base64");
   assert.equal(await authentication.principal("attacker-supplied-token"), undefined);
   const session = await authentication.login(challenge.challengeId, signature);
   assert.ok(session.accessToken.length >= 40);
@@ -41,7 +41,7 @@ test("wrong signatures are rejected and cannot be replayed or fixed to a chosen 
   const authentication = new WalletAuthService(config, repository, new InMemoryWalletAuthStore());
   const challenge = await authentication.challenge(org, memberId);
   await assert.rejects(
-    authentication.login(challenge.challengeId, attacker.sign(Buffer.from(challenge.message)).toString("base64")),
+    authentication.login(challenge.challengeId, Buffer.from(attacker.sign(Buffer.from(challenge.message))).toString("base64")),
     { code: "INVALID_WALLET_SIGNATURE" },
   );
   await assert.rejects(authentication.login(challenge.challengeId, "bad"), { code: "CHALLENGE_EXPIRED_OR_USED" });
