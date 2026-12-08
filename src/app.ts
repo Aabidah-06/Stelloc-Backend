@@ -181,7 +181,7 @@ export function buildApp(
       return reply.status(426).send({ error: { code: "HTTPS_REQUIRED", message: "Use HTTPS", requestId: request.id } });
     const origin = request.headers.origin;
     if (origin && !allowedOrigins.has(origin)) {
-      await operationalMonitor.recordAbuse("blocked_origin");
+      void operationalMonitor.recordAbuse("blocked_origin");
       return reply.status(403).send({
         error: {
           code: "ORIGIN_FORBIDDEN",
@@ -210,7 +210,10 @@ export function buildApp(
       for (const [ip, item] of rateWindows) {
         if (now - item.startedAt >= 60_000) rateWindows.delete(ip);
       }
-      if (rateWindows.size >= 10_000) rateWindows.clear();
+      if (rateWindows.size >= 10_000) {
+        const oldest = rateWindows.keys().next().value;
+        if (oldest !== undefined) rateWindows.delete(oldest);
+      }
     }
     const current = rateWindows.get(request.ip);
     const window =
@@ -220,7 +223,7 @@ export function buildApp(
     window.count += 1;
     rateWindows.set(request.ip, window);
     if (window.count > (config.STELLOC_RATE_LIMIT_MAX ?? 120)) {
-      await operationalMonitor.recordAbuse("rate_limit");
+      void operationalMonitor.recordAbuse("rate_limit");
       return reply
         .status(429)
         .header("Retry-After", "60")
@@ -238,10 +241,9 @@ export function buildApp(
     operationalMonitor.recordHttpResponse(request.method, route, reply.statusCode);
     operationalMonitor.recordHttpLatency(request.method, route, performance.now() - (requestStarted.get(request) ?? performance.now()));
     const trace = traces.get(request);
-    if (trace && dependencies.traceExporter) {
-      try { await dependencies.traceExporter(finishTrace(trace, request.method, route, reply.statusCode, request.id)); }
-      catch { request.log.warn("OTLP trace export unavailable"); }
-    }
+    if (trace && dependencies.traceExporter)
+      void dependencies.traceExporter(finishTrace(trace, request.method, route, reply.statusCode, request.id))
+        .catch(() => request.log.warn("OTLP trace export unavailable"));
   });
   const accessControl = dependencies.accessControl;
   if (accessControl)
