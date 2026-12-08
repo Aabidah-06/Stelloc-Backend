@@ -37,21 +37,42 @@ export class OrganizationAdministrationService {
     role: MemberRole,
   ) {
     await this.requireAdmin(principal);
-    const member = await this.store.getMember(memberId);
+    const member = await this.store.getMember(
+      memberId,
+      principal.organizationId,
+    );
     if (!member || member.organizationId !== principal.organizationId)
       throw new OrganizationError(
         "MEMBER_NOT_FOUND",
         "Member does not exist in this organization",
       );
-    await this.store.grantMemberRole(memberId, role);
-    await this.event(principal, "role_granted", { role }, memberId);
+    if (this.store.grantMemberRoleWithAudit) {
+      await this.store.grantMemberRoleWithAudit(memberId, role, {
+        id: randomUUID(),
+        organizationId: principal.organizationId,
+        actorMemberId: principal.memberId,
+        eventType: "role_granted",
+        targetMemberId: memberId,
+        payload: { role },
+      });
+      await this.audit?.append({
+        organizationId: principal.organizationId, actorMemberId: principal.memberId,
+        eventType: "role_granted", data: { targetMemberId: memberId, role },
+      });
+    } else {
+      await this.store.grantMemberRole(memberId, role);
+      await this.event(principal, "role_granted", { role }, memberId);
+    }
   }
   public async createAuthority(
     principal: AuthenticatedPrincipal,
     input: Omit<ApprovalAuthority, "id" | "organizationId" | "active">,
   ) {
     await this.requireAdmin(principal);
-    const member = await this.store.getMember(input.memberId);
+    const member = await this.store.getMember(
+      input.memberId,
+      principal.organizationId,
+    );
     if (!member || member.organizationId !== principal.organizationId)
       throw new OrganizationError(
         "MEMBER_NOT_FOUND",
@@ -87,7 +108,19 @@ export class OrganizationAdministrationService {
     );
   }
   private async requireAdmin(principal: AuthenticatedPrincipal) {
-    if (!(await this.store.hasRole(principal.memberId, "organization_admin")))
+    const member = await this.store.getMember(
+      principal.memberId,
+      principal.organizationId,
+    );
+    if (
+      !member ||
+      member.organizationId !== principal.organizationId ||
+      !(await this.store.hasRole(
+        principal.memberId,
+        "organization_admin",
+        principal.organizationId,
+      ))
+    )
       throw new OrganizationError(
         "ORGANIZATION_ADMIN_REQUIRED",
         "Only organization administrators can manage this organization",
@@ -110,8 +143,10 @@ export class OrganizationAdministrationService {
       payload,
     });
     await this.audit?.append({
-      organizationId: principal.organizationId, actorMemberId: principal.memberId,
-      eventType, data: {
+      organizationId: principal.organizationId,
+      actorMemberId: principal.memberId,
+      eventType,
+      data: {
         targetMemberId: targetMemberId ?? null,
         targetAuthorityId: targetAuthorityId ?? null,
       },

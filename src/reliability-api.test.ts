@@ -42,7 +42,8 @@ test("tenant-scoped preference, notification inbox, audit export and lifecycle e
   await lifecycle.recordPrepared(hash, "deposit", "CVAULT", org);
   const app = buildApp(config, {
     accessControl: new AccessControl(config),
-    notifications, immutableAudit, organizations, transactionLifecycle: lifecycle,
+    notifications, immutableAudit, organizationStore: organizations, transactionLifecycle: lifecycle,
+    vaultTenantAccess: async (tenant) => tenant === org,
   });
   t.after(() => app.close());
   const subscribed = await app.inject({ method: "POST", url: "/v1/notifications/preferences",
@@ -50,7 +51,7 @@ test("tenant-scoped preference, notification inbox, audit export and lifecycle e
   assert.equal(subscribed.statusCode, 200);
   notificationStore.setMemberRoles(org, member, ["approver", "organization_admin"]);
   const queued = await app.inject({ method: "POST", url: "/v1/notifications/events",
-    headers, payload: { eventId: "event-1", type: "approval_requested" } });
+    headers, payload: { eventId: "event-1", type: "allocation_expired" } });
   assert.equal(queued.statusCode, 200);
   assert.equal(queued.json().queued, 1);
   const inbox = await app.inject({ method: "GET", url: "/v1/notifications/inbox", headers });
@@ -76,7 +77,8 @@ test("an administrator cannot forge a chain-settlement notification", async t =>
   const app = buildApp(config, {
     accessControl: new AccessControl(config),
     notifications: new NotificationService(new InMemoryNotificationStore()),
-    organizations,
+    organizationStore: organizations,
+    vaultTenantAccess: async (tenant) => tenant === org,
   });
   t.after(() => app.close());
   const response = await app.inject({ method: "POST", url: "/v1/notifications/events",

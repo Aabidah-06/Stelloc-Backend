@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-
 import { requiredMigrations } from "./migrations.js";
 
 test("discovers the complete ordered production migration set", async () => {
@@ -9,9 +8,12 @@ test("discovers the complete ordered production migration set", async () => {
     "002_vault_audit_events.sql",
     "003_wallet_transaction_submissions.sql",
     "004_organization_administration_audit.sql",
-    "005_resilient_indexer.sql",
-    "006_transaction_lifecycle.sql",
-    "007_opt_in_notifications.sql",
-    "008_immutable_policy_audit.sql",
+    "005_viewer_role.sql",
+    "006_tenant_integrity_and_treasury.sql",
+    "007_wallet_auth.sql",
+    "008_resilient_indexer.sql",
+    "009_transaction_lifecycle.sql",
+    "010_opt_in_notifications.sql",
+    "011_immutable_policy_audit.sql",
   ]);
 });

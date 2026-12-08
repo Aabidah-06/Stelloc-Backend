@@ -4,6 +4,11 @@ import { Pool } from "pg";
 
 import { ApprovalAuthorizationService } from "./approval-authorization.js";
 import { AccessControl } from "./access-control.js";
+import {
+  InMemoryWalletAuthStore,
+  PostgresWalletAuthStore,
+  WalletAuthService,
+} from "./wallet-auth.js";
 import { buildApp } from "./app.js";
 import { ConfigurationError, readConfig } from "./config.js";
 import {
@@ -48,6 +53,13 @@ async function start(): Promise<void> {
     const organizations = databasePool
       ? new PostgresOrganizationRepository(databasePool)
       : new OrganizationRepository();
+    const walletAuth = new WalletAuthService(
+      config,
+      organizations,
+      databasePool
+        ? new PostgresWalletAuthStore(databasePool)
+        : new InMemoryWalletAuthStore(),
+    );
     const operationalMonitor = new OperationalMonitor({
       alertSink: config.STELLOC_ALERT_WEBHOOK_URL
         ? createWebhookAlertSink(config.STELLOC_ALERT_WEBHOOK_URL)
@@ -55,8 +67,10 @@ async function start(): Promise<void> {
     });
     const rpc = new ResilientRpc(
       config.STELLAR_RPC_URL,
-      (config.STELLAR_RPC_FALLBACK_URLS ?? "").split(",").map(value => value.trim()).filter(Boolean),
-      { timeoutMs: config.STELLAR_RPC_TIMEOUT_MS, expectedNetworkPassphrase: config.STELLAR_NETWORK_PASSPHRASE, monitor: operationalMonitor },
+      (config.STELLAR_RPC_FALLBACK_URLS ?? "").split(",").map(url => url.trim()).filter(Boolean),
+      { timeoutMs: config.STELLAR_RPC_TIMEOUT_MS,
+        expectedNetworkPassphrase: config.STELLAR_NETWORK_PASSPHRASE,
+        monitor: operationalMonitor },
     );
     const lifecycle = new TransactionLifecycleService(
       databasePool ? new PostgresTransactionLifecycleStore(databasePool)
@@ -75,19 +89,25 @@ async function start(): Promise<void> {
       config.STELLOC_AUDIT_SIGNING_KEY ?? "development-audit-signing-key-not-for-production",
     );
     const app = buildApp(config, {
-      organizations,
       transactionLifecycle: lifecycle,
       notifications,
       immutableAudit,
       operationalMonitor,
       readiness: async () => {
         if (databasePool) await databasePool.query("SELECT 1");
-        // Degraded RPC is reflected in readiness. Never broadcast a transaction to probe.
         await rpc.getLatestLedger();
       },
-      accessControl: config.STELLOC_ACCESS_TOKENS
-        ? new AccessControl(config)
-        : undefined,
+      accessControl: new AccessControl(config, walletAuth),
+      walletAuth,
+      organizationStore: organizations,
+      vaultTenantAccess: async (organizationId, contractId) => {
+        if (!databasePool) return false;
+        const result = await databasePool.query(
+          "SELECT 1 FROM organization_vaults WHERE organization_id = $1 AND vault_contract_id = $2",
+          [organizationId, contractId],
+        );
+        return (result.rowCount ?? 0) > 0;
+      },
       approvalAuthorization: new ApprovalAuthorizationService(organizations),
       organizationAdministration: new OrganizationAdministrationService(
         organizations, immutableAudit,
@@ -97,8 +117,8 @@ async function start(): Promise<void> {
         config, submissionStore, rpc, lifecycle,
       ),
       vaultAuditIndexer: new VaultAuditIndexer(
-        config, auditStore, undefined, operationalMonitor, notifications,
-        config.STELLOC_VAULT_ORGANIZATION_ID,
+        config, auditStore, undefined, operationalMonitor,
+        notifications, config.STELLOC_VAULT_ORGANIZATION_ID,
       ),
       vaultAuditStore: auditStore,
     });

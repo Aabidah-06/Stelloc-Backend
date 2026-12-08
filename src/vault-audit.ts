@@ -173,28 +173,38 @@ export class PostgresVaultAuditStore implements VaultAuditStore {
     }
   }
 
-  public async listAllocation(contractId: string, allocationId: string) {
-    return this.list(contractId, "allocation_id", allocationId);
+  public async listAllocation(
+    contractId: string,
+    allocationId: string,
+    organizationId?: string,
+  ) {
+    return this.list(contractId, "allocation_id", allocationId, organizationId);
   }
 
-  public async listPayment(contractId: string, paymentId: string) {
-    return this.list(contractId, "payment_id", paymentId);
+  public async listPayment(
+    contractId: string,
+    paymentId: string,
+    organizationId?: string,
+  ) {
+    return this.list(contractId, "payment_id", paymentId, organizationId);
   }
 
   private async list(
     contractId: string,
     idColumn: "allocation_id" | "payment_id",
     id: string,
+    organizationId?: string,
   ): Promise<VaultAuditRecord[]> {
     const result = await this.pool.query<VaultAuditRecord>(
       `SELECT event_id AS "eventId", vault_contract_id AS "vaultContractId",
         transaction_hash AS "transactionHash", ledger_sequence::text AS ledger,
         ledger_closed_at AS "ledgerClosedAt", event_type AS "eventType",
-        allocation_id::text AS "allocationId", payment_id::text AS "paymentId", payload, schema_version AS "schemaVersion"
+        allocation_id::text AS "allocationId", payment_id::text AS "paymentId", payload
        FROM vault_audit_events
        WHERE vault_contract_id = $1 AND ${idColumn} = $2
+         ${organizationId ? "AND EXISTS (SELECT 1 FROM organization_vaults WHERE organization_id = $3 AND vault_contract_id = $1)" : ""}
        ORDER BY ledger_sequence, event_id`,
-      [contractId, id],
+      organizationId ? [contractId, id, organizationId] : [contractId, id],
     );
     return result.rows.map((record) => ({
       ...record,
