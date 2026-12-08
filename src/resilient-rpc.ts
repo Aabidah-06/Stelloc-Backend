@@ -98,7 +98,7 @@ export class ResilientRpc {
         return result;
       } catch (error) {
         // Contract execution errors are deterministic; provider failover cannot fix them.
-        if (error instanceof Error && /Contract, #\\d+/.test(error.message)) throw error;
+        if (error instanceof Error && /Contract, #\d+/.test(error.message)) throw error;
         await this.failure(i, operation, error);
       }
     }
