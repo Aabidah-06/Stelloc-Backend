@@ -47,13 +47,13 @@ and tenant checks remain mandatory for protected endpoints.
 The following fixed-window requests-per-minute budgets are enforced for each
 IP and, for authenticated callers, each organisation/member actor:
 
-| Category | Maximum |
-| --- | ---: |
-| Connection-code redemption | 5 |
-| Connection-code management | 10 |
-| Financial preparation/approval/submission | 40 |
-| General writes | 60 |
-| Reads | 120 |
+| Category                                  | Maximum |
+| ----------------------------------------- | ------: |
+| Connection-code redemption                |       5 |
+| Connection-code management                |      10 |
+| Financial preparation/approval/submission |      40 |
+| General writes                            |      60 |
+| Reads                                     |     120 |
 
 `STELLOC_RATE_LIMIT_MAX` can lower any budget. Production uses atomic
 PostgreSQL counters to share limits between API instances; development without
